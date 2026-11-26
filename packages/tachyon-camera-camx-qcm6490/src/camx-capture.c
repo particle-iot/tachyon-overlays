@@ -15,6 +15,40 @@
 #include "camx-hal.h"
 
 
+/* CamX only uses sensor modes at least as fast as the session frame rate (30
+ * by default): a slower full-resolution mode needs CAMX_FPS to be chosen. */
+#define TAG_AE_TARGET_FPS_RANGE 0x00010005u
+
+/* CAMX_EXPO=1: what AE chose, every 30th result */
+#define TAG_SENSOR_EXPOSURE_TIME  0x000e0000u   /* int64 ns */
+#define TAG_SENSOR_FRAME_DURATION 0x000e0001u   /* int64 ns */
+#define TAG_SENSOR_SENSITIVITY    0x000e0002u   /* int32 ISO */
+static int g_print_expo;
+static void trace_expo(uint32_t frame, const void *meta)
+{
+	double exp_ns, dur_ns, iso;
+	if (!g_print_expo || frame % 30 || meta_get(meta, TAG_SENSOR_EXPOSURE_TIME, &exp_ns) != 0)
+		return;
+	if (meta_get(meta, TAG_SENSOR_SENSITIVITY, &iso) != 0) iso = -1;
+	if (meta_get(meta, TAG_SENSOR_FRAME_DURATION, &dur_ns) != 0) dur_ns = 0;
+	printf("expo frame %u: exposure %.2f ms, ISO %.0f, frame %.1f ms\n",
+	       frame, exp_ns / 1e6, iso, dur_ns / 1e6);
+	fflush(stdout);
+}
+static int set_fps_range(void *blob, int fps)
+{
+	struct cam_meta *m = blob;
+	struct cam_meta_entry *e = meta_entries(blob);
+	for (uint32_t i = 0; i < m->entry_count; i++) {
+		if (e[i].tag != TAG_AE_TARGET_FPS_RANGE || e[i].type != 1 || e[i].count != 2)
+			continue;
+		int32_t *v = (int32_t *)meta_payload(blob, &e[i]);
+		v[0] = v[1] = fps;
+		return 0;
+	}
+	return -1;
+}
+
 int main(int argc, char **argv)
 {
 	setvbuf(stdout, NULL, _IONBF, 0);
@@ -90,6 +124,24 @@ int main(int argc, char **argv)
 	cfg.num_streams = 1;
 	cfg.streams = streams;
 	cfg.operation_mode = 0;          /* NORMAL */
+	g_print_expo = getenv("CAMX_EXPO") != NULL;
+	g_result_meta_hook = trace_expo;
+	/* CAMX_FPS=<n>: fixed frame rate, also in the session parameters */
+	const char *fps_env = getenv("CAMX_FPS");
+	int want_fps = fps_env ? atoi(fps_env) : 0;
+	void *session = NULL;
+	if (want_fps > 0) {
+		const struct cam_meta *dm = cam->ops->construct_default_request_settings(dev, 1);
+		if (dm && (session = malloc(dm->size))) {
+			memcpy(session, dm, dm->size);
+			if (set_fps_range(session, want_fps) == 0) {
+				cfg.session_parameters = session;
+				printf("session fps range pinned to [%d,%d]\n", want_fps, want_fps);
+			} else {
+				fprintf(stderr, "AE target fps range not in default settings\n");
+			}
+		}
+	}
 
 	rc = cam->ops->configure_streams(dev, &cfg);
 	if (rc) { fprintf(stderr, "configure_streams rc=%d\n", rc); return 5; }
@@ -133,7 +185,11 @@ int main(int argc, char **argv)
 		s->sb.release_fence = -1;
 	}
 
-	const void *ro_settings = cam->ops->construct_default_request_settings(dev, 1 /* PREVIEW */);
+	/* CAMX_TEMPLATE: 1 PREVIEW (default), 2 STILL_CAPTURE, 3 RECORD */
+	const char *tmpl_env = getenv("CAMX_TEMPLATE");
+	int tmpl = tmpl_env ? atoi(tmpl_env) : 1;
+	if (tmpl < 1 || tmpl > 6) { fprintf(stderr, "CAMX_TEMPLATE must be 1..6\n"); return 4; }
+	const void *ro_settings = cam->ops->construct_default_request_settings(dev, tmpl);
 	if (!ro_settings) { fprintf(stderr, "no default settings\n"); return 7; }
 
 	/* Work on a private copy so request tags can be overridden from argv. */
@@ -141,13 +197,22 @@ int main(int argc, char **argv)
 	void *settings = malloc(rom->size);
 	if (!settings) { perror("malloc settings"); return 7; }
 	memcpy(settings, ro_settings, rom->size);
+	if (want_fps > 0)
+		set_fps_range(settings, want_fps);
 	meta_dump_n(settings, 6);
 	for (int a = 4; a < argc; a++) {
-		unsigned int tag; double v;
-		if (sscanf(argv[a], "%x=%lf", &tag, &v) == 2)
+		unsigned int tag; double v; char tc;
+		if (sscanf(argv[a], "%x:%c=%lf", &tag, &tc, &v) == 3) {
+			/* typed: patched if present, else appended (vendor tags) */
+			const char *types = "bifld", *t = strchr(types, tc);
+			if (!t)
+				fprintf(stderr, "bad override '%s': type must be b, i, f, l or d\n", argv[a]);
+			else if (meta_set(settings, tag, v) != 0)
+				meta_add(settings, tag, (int)(t - types), v);
+		} else if (sscanf(argv[a], "%x=%lf", &tag, &v) == 2)
 			meta_set(settings, tag, v);
 		else
-			fprintf(stderr, "bad override '%s', want <hextag>=<value>\n", argv[a]);
+			fprintf(stderr, "bad override '%s', want <hextag>[:<type>]=<value>\n", argv[a]);
 	}
 
 	uint32_t next_frame = 0;

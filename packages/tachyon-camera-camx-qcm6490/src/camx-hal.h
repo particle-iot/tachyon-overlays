@@ -444,4 +444,58 @@ __attribute__((unused)) static int meta_get(const void *blob, uint32_t tag, doub
 	return -1;
 }
 
+/* As add_camera_metadata_entry(): payloads over 4 bytes go to the data pool,
+ * padded to 8; the sorted flag is cleared, as readers binary-search it. */
+#define META_FLAG_SORTED 1u
+static int meta_append(void *blob, uint32_t tag, int type, const void *src, uint32_t n)
+{
+	struct cam_meta *m = blob;
+	if (type < 0 || type >= 6 || n == 0)
+		return -1;
+	size_t sz = (size_t)n * meta_type_size[type];
+	size_t pool = sz <= 4 ? 0 : ALIGN_UP(sz, 8);
+	uint32_t off = ALIGN_UP(m->data_count, 8);
+	if (m->entry_count >= m->entry_capacity || (pool && off + pool > m->data_capacity)) {
+		fprintf(stderr, "  meta_add tag=0x%08x NO ROOM (entries %u/%u, data %u/%u)\n",
+		        tag, m->entry_count, m->entry_capacity, m->data_count, m->data_capacity);
+		return -1;
+	}
+	struct cam_meta_entry *e = meta_entries(blob) + m->entry_count;
+	memset(e, 0, sizeof(*e));
+	e->tag   = tag;
+	e->count = n;
+	e->type  = (uint8_t)type;
+	uint8_t *p = e->data.value;
+	if (pool) {
+		e->data.offset = off;
+		p = (uint8_t *)blob + m->data_start + off;
+		memset(p, 0, pool);
+		m->data_count = off + pool;
+	}
+	memcpy(p, src, sz);
+	m->entry_count++;
+	m->flags &= ~META_FLAG_SORTED;
+	return 0;
+}
+
+/* Append a tag the default request does not carry (vendor tags). */
+__attribute__((unused)) static int meta_add(void *blob, uint32_t tag, int type, double val)
+{
+	union { uint8_t b; int32_t i; float f; int64_t l; double d; } u;
+	switch (type) {
+	case 0: u.b = (uint8_t)val; break;
+	case 1: u.i = (int32_t)val; break;
+	case 2: u.f = (float)val;   break;
+	case 3: u.l = (int64_t)val; break;
+	case 4: u.d = val;          break;
+	default: return -1;
+	}
+	if (meta_append(blob, tag, type, &u, 1) != 0)
+		return -1;
+	const struct cam_meta *m = blob;
+	printf("  meta_add tag=0x%08x (%s) = %g  [entry %u/%u]\n",
+	       tag, meta_type_name(type), val, m->entry_count, m->entry_capacity);
+	return 0;
+}
+
 #endif /* CAMX_HAL_H */
