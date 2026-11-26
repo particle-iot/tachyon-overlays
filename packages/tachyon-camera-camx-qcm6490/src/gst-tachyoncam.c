@@ -10,12 +10,16 @@
  *   gst_video_frame_copy. always-copy hands downstream a private copy, with no
  *   change to the system's libgstpipewire.so.
  *
- * Loaded through GST_TRACERS=tachyoncam (src/90-tachyon-camera.conf).
+ * Loaded through GST_TRACERS=tachyoncam (src/90-tachyon-camera.conf), which
+ * reaches every process of the session; it acts only in the apps listed in
+ * camera_app(), so e.g. GNOME's screen recorder keeps its own settings.
  *
  * Like camx-hal.h it declares the small GStreamer 1.x ABI it uses instead of
  * needing arm64 headers in the cross build; the symbols resolve against the
  * libraries of the process loading it. Built by build-assets.sh.
  */
+#define _GNU_SOURCE
+#include <errno.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -94,9 +98,17 @@ static void on_element_new(void *tracer, GstClockTime ts, void *element)
 	set_prop(element, "target-bitrate", "6000000");
 }
 
+static int camera_app(void)
+{
+	return !strcmp(program_invocation_short_name, "snapshot") ||
+	       !strcmp(program_invocation_short_name, "cheese");
+}
+
 static void tracer_init(void *instance, void *klass)
 {
 	(void)klass;
+	if (!camera_app())
+		return;
 	gst_tracing_register_hook(instance, "element-new", (GCallback)on_element_new);
 }
 
