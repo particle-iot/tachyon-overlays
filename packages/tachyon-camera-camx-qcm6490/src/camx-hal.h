@@ -22,6 +22,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <sys/ioctl.h>
 #include <linux/ioctl.h>
 #include <poll.h>
@@ -258,6 +259,75 @@ __attribute__((unused)) static void consume_release_fence(int fd)
 /* Optional per-result metadata hook; the bridge sets it to trace AF. */
 static void (*g_result_meta_hook)(uint32_t frame, const void *meta);
 
+/*
+ * TACHYON_LATENCY=1: time from start of exposure (the SHUTTER timestamp) to
+ * the result callback that hands back the buffer - the camera's share of
+ * glass-to-glass latency. CamX declares android.sensor.info.timestampSource
+ * REALTIME, so SHUTTER is on CLOCK_BOOTTIME. The two callbacks may come in
+ * either order: each notes its half by frame number and the later one
+ * completes the sample. Only buffers readable at once count (status OK, no
+ * release fence). All of it under g_lock.
+ */
+#define LAT_RING 64
+static struct lat_slot {
+	uint32_t frame;
+	int done;
+	uint64_t shutter_ns, result_ns;
+} g_lat[LAT_RING];
+static int g_lat_on;
+static pthread_once_t g_lat_once = PTHREAD_ONCE_INIT;
+static double g_lat_sum, g_lat_min = 1e9, g_lat_max;
+static unsigned g_lat_n;
+
+static uint64_t clock_ns(clockid_t c)
+{
+	struct timespec t;
+	clock_gettime(c, &t);
+	return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;
+}
+
+static void lat_init(void) { g_lat_on = getenv("TACHYON_LATENCY") != NULL; }
+
+static int lat_enabled(void)
+{
+	pthread_once(&g_lat_once, lat_init);
+	return g_lat_on;
+}
+
+/* Called with g_lock held, with one half of a frame's sample (the other 0). */
+static void lat_note(uint32_t frame, uint64_t shutter_ns, uint64_t result_ns)
+{
+	struct lat_slot *s = &g_lat[frame % LAT_RING];
+	if (s->frame != frame)
+		*s = (struct lat_slot){ .frame = frame };
+	if (shutter_ns)
+		s->shutter_ns = shutter_ns;
+	if (result_ns && !s->result_ns)
+		s->result_ns = result_ns;
+	if (s->done || !s->shutter_ns || !s->result_ns)
+		return;
+	s->done = 1;
+	int64_t d = (int64_t)(s->result_ns - s->shutter_ns);
+	if (d <= 0 || d > 5000000000ll) {
+		static int warned;
+		if (!warned) {
+			warned = 1;
+			fprintf(stderr, "latency: shutter->result of %.1f ms, SHUTTER not on CLOCK_BOOTTIME?"
+				" Such frames are skipped\n", d / 1e6);
+		}
+		return;
+	}
+	double ms = d / 1e6;
+	g_lat_sum += ms; g_lat_n++;
+	if (ms < g_lat_min) g_lat_min = ms;
+	if (ms > g_lat_max) g_lat_max = ms;
+	if (g_lat_n % 60 == 0) {
+		fprintf(stderr, "latency shutter->result over %u frames: avg %.1f ms, min %.1f, max %.1f\n",
+			g_lat_n, g_lat_sum / g_lat_n, g_lat_min, g_lat_max);
+		g_lat_sum = 0; g_lat_n = 0; g_lat_min = 1e9; g_lat_max = 0;
+	}
+}
+
 static void on_result(const struct camera3_callback_ops *cb,
 		      const struct camera3_capture_result *r)
 {
@@ -275,6 +345,9 @@ static void on_result(const struct camera3_callback_ops *cb,
 				g_ready_status[k] = r->output_buffers[i].status;
 				g_ready_fence[k] = r->output_buffers[i].release_fence;
 				g_nready++;
+				if (lat_enabled() && r->output_buffers[i].status == 0 &&
+				    r->output_buffers[i].release_fence < 0)
+					lat_note(r->frame_number, 0, clock_ns(CLOCK_BOOTTIME));
 			}
 		}
 	}
@@ -293,6 +366,14 @@ static void on_notify(const struct camera3_callback_ops *cb, const void *msg)
 {
 	(void)cb;
 	const struct camera3_notify_msg *n = msg;
+	if (n && n->type == 2) {
+		if (lat_enabled()) {
+			pthread_mutex_lock(&g_lock);
+			lat_note(n->m.shutter.frame_number, n->m.shutter.timestamp, 0);
+			pthread_mutex_unlock(&g_lock);
+		}
+		return;
+	}
 	if (!n || n->type != 1)
 		return;
 	static const char *code[] = { "?", "DEVICE", "REQUEST", "RESULT", "BUFFER" };
