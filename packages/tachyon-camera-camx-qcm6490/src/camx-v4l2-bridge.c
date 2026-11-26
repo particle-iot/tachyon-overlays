@@ -388,7 +388,8 @@ int main(int argc, char **argv)
 	 * scanline-aligned, so the buffer is ystride * (yscan + cscan) - not
 	 * ystride * yscan * 3/2. This is the layout camx-capture uses.
 	 */
-	const size_t ystride = ALIGN_UP((size_t)W, 128);
+	/* 64, not 128: CamX's own row alignment - see camx-capture.c. */
+	const size_t ystride = ALIGN_UP((size_t)W, 64);
 	const size_t yscan   = ALIGN_UP((size_t)H, 64);
 	const size_t cscan   = ALIGN_UP(((size_t)H + 1) / 2, 64);
 	slot_sz = ystride * (yscan + cscan);

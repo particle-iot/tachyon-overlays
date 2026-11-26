@@ -96,7 +96,8 @@ int main(int argc, char **argv)
 	printf("configured %dx%d fmt=0x%x max_buffers=%u usage=0x%x\n",
 	       W, H, fmt, st.max_buffers, st.usage);
 
-	int ystride = ALIGN_UP(W, 128);
+	/* CamX rows are 64-byte aligned (3264 wide comes back unpadded) */
+	int ystride = ALIGN_UP(W, 64);
 	int yscan   = ALIGN_UP(H, 64);
 	int cscan   = ALIGN_UP((H + 1) / 2, 64);
 	size_t sz   = (size_t)ystride * (yscan + cscan);
