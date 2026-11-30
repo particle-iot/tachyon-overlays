@@ -12,6 +12,7 @@ guessing. Hashes are SHA256.
 | `vendor/com.qti.tuned.sunny_imx519.bin` | `56003d9d5323c57ff97946928646ca947176b107d80d4f4be4488ce8ed447737` | chi-cdk tuning project `tuning/sm8250_sunny_imx519` — see below |
 | `ParameterParser` | `2724822ab1ce93089e050414ee1b85fa8eb0a45dcc1bb0face0c7b4a3a792be3` | `chi-cdk/tools/buildbins/linux64/`, V5.5.1 (2411131018) |
 | `src/xml/*.xml`, `src/dts/*` | — | written here; the sensor register sequences derive from Quectel's `imx519_sensor.xml` |
+| `src/sensor/imx219_sensor.cpp` | — | written here (no chi-cdk drop has an IMX219); same entry points as chi-cdk's `imx519_sensor.cpp`, gain model from Linux `drivers/media/i2c/imx219.c` |
 
 **Neither the plugin nor the tuning comes from the PPA.** `qcom-chicdk-qcm6490` 1.0.6+repack2
 ships eight sensor plugins — imx476, imx481, imx586, imx686, cmk_imx577,
@@ -78,6 +79,7 @@ the easier case and do not apply to these files:
 | `assets/camera/com.qti.sensor.imx519.so` (generated) | compiled from Qualcomm proprietary source |
 | `vendor/com.qti.tuned.sunny_imx519.bin` | Qualcomm proprietary tuning data |
 | `src/xml/tachyon_imx519_sensor.xml` | derived from Quectel's `imx519_sensor.xml` — register sequences are the substance of the file |
+| `src/sensor/imx219_sensor.cpp`, `assets/camera/com.qti.sensor.imx219.so` (generated) | structure follows Qualcomm's plugin source; built against Qualcomm headers |
 | `src/xml/tachyon_ak7375_actuator.xml` | derived from the R114 `ak7377_actuator.xml` |
 | `src/xml/tachyon_imx519_csi{1,2}_module.xml` | written here, but against Qualcomm's module schema and validated by their XSD |
 | `src/xml/tachyon_socid_map.xml` | same — the schema and the soc_id semantics are Qualcomm's |

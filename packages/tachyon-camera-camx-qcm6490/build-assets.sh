@@ -178,7 +178,6 @@ fi
 # read one slot off (exposure written to 0x0000, gain to the short-exposure
 # registers). Build it from the chi-cdk source instead.
 SRC_PLUGIN="$CHICDK/oem/qcom/sensor/imx519/imx519_sensor.cpp"
-DST_PLUGIN=assets/camera/com.qti.sensor.imx519.so
 SRC_TUNING=vendor/com.qti.tuned.sunny_imx519.bin
 SRC_TUNING_SHA256=56003d9d5323c57ff97946928646ca947176b107d80d4f4be4488ce8ed447737
 
@@ -212,14 +211,21 @@ EOF
 "$CC" $PLUGIN_CFLAGS -fsyntax-only "$WORK/abi.cpp" \
     || { echo "chi-cdk headers do not match the CamX on the device" >&2; exit 1; }
 
-# The soname matches the name CamX searches for: /usr/lib/camera/*.sensor.imx519.so.0
-# shellcheck disable=SC2086
-"$CC" $PLUGIN_CFLAGS -shared -s -Wl,-soname,com.qti.sensor.imx519.so.0 \
-    -Wl,-z,relro,-z,now -o "$DST_PLUGIN" "$SRC_PLUGIN"
-chmod 644 "$DST_PLUGIN"
-readelf -sW --dyn-syms "$DST_PLUGIN" | grep -q GetSensorLibraryAPIs \
-    || { echo "GetSensorLibraryAPIs not exported" >&2; exit 1; }
-echo "== sensor plugin built from $(basename "$SRC_PLUGIN") =="
+# The soname matches the name CamX searches for: /usr/lib/camera/*.sensor.<name>.so.0
+build_plugin() {   # <sensor name> <source>
+    dst=assets/camera/com.qti.sensor.$1.so
+    # shellcheck disable=SC2086
+    "$CC" $PLUGIN_CFLAGS -shared -s -Wl,-soname,com.qti.sensor.$1.so.0 \
+        -Wl,-z,relro,-z,now -o "$dst" "$2"
+    chmod 644 "$dst"
+    readelf -sW --dyn-syms "$dst" | grep -q GetSensorLibraryAPIs \
+        || { echo "$dst: GetSensorLibraryAPIs not exported" >&2; exit 1; }
+    echo "== sensor plugin $1 built from $2 =="
+}
+build_plugin imx519 "$SRC_PLUGIN"
+# No chi-cdk drop has an IMX219 plugin; ours lives in src/sensor/ and builds
+# against the same headers, behind the same ABI assert above.
+build_plugin imx219 src/sensor/imx219_sensor.cpp
 
 # Tuning data needs no edit, but keep it flowing through vendor/ too so every
 # shipped asset has one recorded upstream.

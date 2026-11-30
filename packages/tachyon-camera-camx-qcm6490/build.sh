@@ -60,6 +60,7 @@ REQUIRED_CAMERA="com.qti.sensormodule.tachyon_imx519_csi1_4lane.bin
 com.qti.sensormodule.tachyon_imx519_csi2_4lane.bin
 com.qti.sensorsocmap.socid_map.bin
 com.qti.sensor.imx519.so
+com.qti.sensor.imx219.so
 com.qti.tuned.sunny_imx519.bin"
 REQUIRED_DTBO="combined-dtb-vendor-camera-imx519-csi1-4lane.dtbo
 combined-dtb-vendor-camera-imx519-csi2-4lane.dtbo"
@@ -81,7 +82,9 @@ done
 
 # Validate the sensor plugin positively: a truncated file, an x86 build, or
 # anything readelf cannot parse must stop the build here.
-PLUGIN=assets/camera/com.qti.sensor.imx519.so
+SENSORS="imx519 imx219"
+for sensor in $SENSORS; do
+PLUGIN=assets/camera/com.qti.sensor.$sensor.so
 
 # readelf exits 0 on a truncated file while complaining on stderr, so treat
 # any diagnostic as fatal rather than trusting the exit status alone.
@@ -106,7 +109,7 @@ dyn=$(readelf -dW "$PLUGIN") || { echo "$PLUGIN: cannot read .dynamic" >&2; exit
 # The old Ubuntu 20.04 prebuilt has no such soname; it reads the register
 # addresses at the wrong offsets, so refuse it if it comes back.
 case "$dyn" in
-    *"[com.qti.sensor.imx519.so.0]"*) ;;
+    *"[com.qti.sensor.$sensor.so.0]"*) ;;
     *) echo "$PLUGIN: not built by build-assets.sh (soname)" >&2; exit 1 ;;
 esac
 syms=$(readelf -sW --dyn-syms "$PLUGIN") || { echo "$PLUGIN: cannot read .dynsym" >&2; exit 1; }
@@ -114,13 +117,16 @@ case "$syms" in
     *GetSensorLibraryAPIs*) ;;
     *) echo "$PLUGIN: does not export GetSensorLibraryAPIs" >&2; exit 1 ;;
 esac
+done
 
 install -d -m 755 "$STAGE/usr/lib/qcm6490/camera"
 install -m 644 assets/camera/* "$STAGE/usr/lib/qcm6490/camera/"
 # CamX looks the plugin up as /usr/lib/camera/*.sensor.<name>.so.0 and, if
 # that name is missing, silently falls back to generic gain math that is wrong
 # for this sensor - which made auto-exposure hunt and the picture flicker.
-ln -sf com.qti.sensor.imx519.so "$STAGE/usr/lib/qcm6490/camera/com.qti.sensor.imx519.so.0"
+for sensor in $SENSORS; do
+    ln -sf "com.qti.sensor.$sensor.so" "$STAGE/usr/lib/qcm6490/camera/com.qti.sensor.$sensor.so.0"
+done
 install -d -m 755 "$STAGE/usr/share/tachyon/dtbo"
 install -m 644 assets/dtbo/* "$STAGE/usr/share/tachyon/dtbo/"
 install -d -m 755 "$STAGE/usr/bin"
