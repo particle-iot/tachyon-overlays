@@ -85,6 +85,7 @@ the easier case and do not apply to these files:
 | `src/xml/tachyon_socid_map.xml` | same — the schema and the soc_id semantics are Qualcomm's |
 | `src/dts/qcm6490-camera.dtsi` | CLO reference device tree, ~2500 lines, carried nearly verbatim |
 | `assets/camera/*.bin` (generated) | produced by Qualcomm's ParameterParser from the XML above |
+| `assets/camera/com.qti.tuned.tachyon_imx219.bin` (generated) | the vendor IMX519 tuning under the IMX219's name: `build-assets.sh` changes only its internal name and CRC32 — still Qualcomm proprietary tuning data |
 
 Two separate questions, and a "yes" to the first does not imply the second:
 

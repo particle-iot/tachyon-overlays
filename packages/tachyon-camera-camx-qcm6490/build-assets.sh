@@ -231,6 +231,19 @@ build_plugin imx219 src/sensor/imx219_sensor.cpp
 # shipped asset has one recorded upstream.
 install -m 644 "$SRC_TUNING" assets/camera/
 
+# The IMX219 gets a tuning file of its own, but no IMX219 tuning exists
+# anywhere: until it is calibrated, it is the IMX519 data under the IMX219's
+# name. CamX loads com.qti.tuned.<chromatixName>.bin and wants the same name
+# inside it (64 bytes at 0x58); the last 4 bytes are the CRC32 of the rest.
+python3 -I - "$SRC_TUNING" assets/camera/com.qti.tuned.tachyon_imx219.bin <<'EOF'
+import struct, sys, zlib
+d = bytearray(open(sys.argv[1], "rb").read())
+d[0x58:0x98] = b"com.qti.tuned.tachyon_imx219".ljust(64, b"\0")
+struct.pack_into("<I", d, len(d) - 4, zlib.crc32(d[:-4]))
+open(sys.argv[2], "wb").write(d)
+EOF
+chmod 644 assets/camera/com.qti.tuned.tachyon_imx219.bin
+
 # ---- HAL clients --------------------------------------------------------
 # They only dlopen the HAL, so they need no vendor headers and cross-compile
 # with the stock toolchain. camx-enum and camx-capture are smoke tests;

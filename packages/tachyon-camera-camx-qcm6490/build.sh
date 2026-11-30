@@ -61,7 +61,8 @@ com.qti.sensormodule.tachyon_imx519_csi2_4lane.bin
 com.qti.sensorsocmap.socid_map.bin
 com.qti.sensor.imx519.so
 com.qti.sensor.imx219.so
-com.qti.tuned.sunny_imx519.bin"
+com.qti.tuned.sunny_imx519.bin
+com.qti.tuned.tachyon_imx219.bin"
 REQUIRED_DTBO="combined-dtb-vendor-camera-imx519-csi1-4lane.dtbo
 combined-dtb-vendor-camera-imx519-csi2-4lane.dtbo"
 REQUIRED_TOOLS="camx-enum camx-capture camx-v4l2-bridge"
@@ -117,6 +118,26 @@ case "$syms" in
     *GetSensorLibraryAPIs*) ;;
     *) echo "$PLUGIN: does not export GetSensorLibraryAPIs" >&2; exit 1 ;;
 esac
+done
+
+# Tuning files: CamX loads com.qti.tuned.<chromatixName>.bin and wants the same
+# name inside it (64 bytes at 0x58) and the CRC32 of the rest in the last 4
+# bytes. A copy that skipped the rename would still package, then fail on the
+# device, so check both here.
+for f in assets/camera/com.qti.tuned.*.bin; do
+    python3 -I - "$f" <<'EOF' || exit 1
+import os, struct, sys, zlib
+p = sys.argv[1]
+d = open(p, "rb").read()
+want = os.path.basename(p)[:-len(".bin")].encode()
+if not d.startswith(b"QTI Chromatix Header"):
+    sys.exit(f"{p}: not a Chromatix tuning file")
+name = d[0x58:0x98].rstrip(b"\0")
+if name != want:
+    sys.exit(f"{p}: internal name {name.decode(errors='replace')}, expected {want.decode()}")
+if zlib.crc32(d[:-4]) != struct.unpack("<I", d[-4:])[0]:
+    sys.exit(f"{p}: CRC32 does not match")
+EOF
 done
 
 install -d -m 755 "$STAGE/usr/lib/qcm6490/camera"
