@@ -69,10 +69,21 @@ echo "== actuator: BIVCM/10-bit/shift6/steps400/WRITE+POLL =="
 # The XSD paths inside the XML are relative (..\..\..\api\sensor\), so the
 # parser has to run from a directory laid out like oem/qcom/module.
 WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
-mkdir -p "$WORK/oem/qcom/module" "$WORK/oem/qcom/sensor/imx519" "$WORK/oem/qcom/actuator"
+mkdir -p "$WORK/oem/qcom/module" "$WORK/oem/qcom/sensor/imx519" "$WORK/oem/qcom/sensor/imx219" \
+         "$WORK/oem/qcom/actuator"
 cp src/xml/tachyon_imx519_sensor.xml   "$WORK/oem/qcom/sensor/imx519/"
+# The IMX219 sensor XML is generated, and kept in the tree to be read. A
+# generator edit without a regeneration would otherwise build from the stale
+# copy, so build from the generator and require the copy to match it.
+python3 -I src/xml/gen_imx219_sensor_xml.py > "$WORK/oem/qcom/sensor/imx219/tachyon_imx219_sensor.xml"
+cmp -s "$WORK/oem/qcom/sensor/imx219/tachyon_imx219_sensor.xml" src/xml/tachyon_imx219_sensor.xml || {
+    echo "src/xml/tachyon_imx219_sensor.xml does not match gen_imx219_sensor_xml.py; regenerate it:" >&2
+    echo "  python3 src/xml/gen_imx219_sensor_xml.py > src/xml/tachyon_imx219_sensor.xml" >&2
+    exit 1
+}
 cp src/xml/tachyon_ak7375_actuator.xml "$WORK/oem/qcom/actuator/"
 cp src/xml/tachyon_imx519_csi1_module.xml src/xml/tachyon_imx519_csi2_module.xml \
+   src/xml/tachyon_imx219_csi1_module.xml src/xml/tachyon_imx219_csi2_module.xml \
    src/xml/tachyon_socid_map.xml "$WORK/oem/qcom/module/"
 ln -s "$CHICDK/api" "$WORK/api" 2>/dev/null || cp -r "$CHICDK/api" "$WORK/api"
 
@@ -87,12 +98,22 @@ ln -s "$CHICDK/api" "$WORK/api" 2>/dev/null || cp -r "$CHICDK/api" "$WORK/api"
           "tachyon_imx519_${port}_module.xml" \
           ../actuator/tachyon_ak7375_actuator.xml | tail -2
   done
+  # IMX219: fixed focus, so sensor and module only - no actuator section.
+  for port in csi1 csi2; do
+    "$PP" "com.qti.sensormodule.tachyon_imx219_${port}_2lane.bin" b \
+          ../sensor/imx219/tachyon_imx219_sensor.xml \
+          "tachyon_imx219_${port}_module.xml" | tail -2
+  done
   "$PP" com.qti.sensorsocmap.socid_map.bin b tachyon_socid_map.xml | tail -2
 )
 
 install -d -m 755 assets/camera
 for port in csi1 csi2; do
     install -m 644 "$WORK/oem/qcom/module/com.qti.sensormodule.tachyon_imx519_${port}_4lane.bin" \
+            assets/camera/
+done
+for port in csi1 csi2; do
+    install -m 644 "$WORK/oem/qcom/module/com.qti.sensormodule.tachyon_imx219_${port}_2lane.bin" \
             assets/camera/
 done
 install -m 644 "$WORK/oem/qcom/module/com.qti.sensorsocmap.socid_map.bin"  assets/camera/

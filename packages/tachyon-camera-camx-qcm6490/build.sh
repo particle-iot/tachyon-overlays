@@ -58,6 +58,8 @@ install -m 644 PROVENANCE.md "$STAGE/usr/share/doc/tachyon-camera-camx-qcm6490/P
 # package when an asset is missing is how a broken image ships unnoticed.
 REQUIRED_CAMERA="com.qti.sensormodule.tachyon_imx519_csi1_4lane.bin
 com.qti.sensormodule.tachyon_imx519_csi2_4lane.bin
+com.qti.sensormodule.tachyon_imx219_csi1_2lane.bin
+com.qti.sensormodule.tachyon_imx219_csi2_2lane.bin
 com.qti.sensorsocmap.socid_map.bin
 com.qti.sensor.imx519.so
 com.qti.sensor.imx219.so

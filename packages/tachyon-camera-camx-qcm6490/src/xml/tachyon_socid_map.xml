@@ -20,9 +20,13 @@
           (imx476, ov9282, ...) coexist on a board that has none of them. So a
           single socid_map serves any combination - CSI1 only, CSI2 only, or
           both - and which one actually comes up is decided purely by which
-          dtbo the user enabled in overlays.txt. -->
+          dtbo the user enabled in overlays.txt. Each IMX219 bin shares its
+          connector's slot (cameraId 0 CSI1, 1 CSI2) with the IMX519 one;
+          only the sensor whose ID reads back is kept. -->
      <binName>tachyon_imx519_csi1_4lane</binName>
      <binName>tachyon_imx519_csi2_4lane</binName>
+     <binName>tachyon_imx219_csi1_2lane</binName>
+     <binName>tachyon_imx219_csi2_2lane</binName>
      <binName>qti_tpg2</binName>
      <binName>qti_tpg3</binName>
      <binName>sunny_imx476</binName>

@@ -13,6 +13,7 @@ guessing. Hashes are SHA256.
 | `ParameterParser` | `2724822ab1ce93089e050414ee1b85fa8eb0a45dcc1bb0face0c7b4a3a792be3` | `chi-cdk/tools/buildbins/linux64/`, V5.5.1 (2411131018) |
 | `src/xml/*.xml`, `src/dts/*` | — | written here; the sensor register sequences derive from Quectel's `imx519_sensor.xml` |
 | `src/sensor/imx219_sensor.cpp` | — | written here (no chi-cdk drop has an IMX219); same entry points as chi-cdk's `imx519_sensor.cpp`, gain model from Linux `drivers/media/i2c/imx219.c` |
+| `src/xml/tachyon_imx219_sensor.xml` | — | written here; register values from Linux `drivers/media/i2c/imx219.c` (6.8). The IMX219 module uses `com.qti.tuned.tachyon_imx219.bin` — there is no IMX219 tuning anywhere |
 
 **Neither the plugin nor the tuning comes from the PPA.** `qcom-chicdk-qcm6490` 1.0.6+repack2
 ships eight sensor plugins — imx476, imx481, imx586, imx686, cmk_imx577,

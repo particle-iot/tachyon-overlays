@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  Tachyon IMX219 module (Raspberry Pi camera v2 class): CSI1, 2-lane D-PHY,
+  cameraId 0, fixed focus (no actuator).
+  It shares cameraId 0 with the IMX519 CSI1 profile; CamX keeps whichever
+  sensor ID reads back. The two CSI1 overlays must not be enabled together.
+  Tuning: tachyon_imx219, a file of its own. No IMX219 tuning exists
+  anywhere, so until it is calibrated build-assets.sh makes it from the
+  vendor IMX519 tuning, changing only the name inside.
+  laneAssign 0x10: data lanes 0,1 on PHY lanes 0,1.
+  Lens (Raspberry Pi camera v2 datasheet): 3.04 mm, f/2.0, 62.2 x 48.8 deg.
+-->
+<cameraModuleData
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xsi:noNamespaceSchemaLocation="..\..\..\api\sensor\camxmoduleconfig.xsd">
+  <module_version major_revision="1" minor_revision="0" incr_revision="0"/>
+  <moduleGroup>
+    <moduleConfiguration description="Module configuration">
+      <cameraId>0</cameraId>
+      <moduleName>tachyon</moduleName>
+      <sensorName>imx219</sensorName>
+      <chromatixName>tachyon_imx219</chromatixName>
+      <position>REAR</position>
+      <CSIInfo description="CSI Information">
+          <laneAssign>0x10</laneAssign>
+          <isComboMode>0</isComboMode>
+      </CSIInfo>
+      <lensInfo description="Lens Information">
+        <focalLength>3.04</focalLength>
+        <fNumber>2.0</fNumber>
+        <minFocusDistance>0.0</minFocusDistance>
+        <maxFocusDistance>0.0</maxFocusDistance>
+        <horizontalViewAngle>62.2</horizontalViewAngle>
+        <verticalViewAngle>48.8</verticalViewAngle>
+        <maxRollDegree>360</maxRollDegree>
+        <maxPitchDegree>360</maxPitchDegree>
+        <maxYawDegree>360</maxYawDegree>
+      </lensInfo>
+    </moduleConfiguration>
+  </moduleGroup>
+</cameraModuleData>
