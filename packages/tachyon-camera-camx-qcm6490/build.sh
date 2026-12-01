@@ -66,7 +66,9 @@ com.qti.sensor.imx219.so
 com.qti.tuned.sunny_imx519.bin
 com.qti.tuned.tachyon_imx219.bin"
 REQUIRED_DTBO="combined-dtb-vendor-camera-imx519-csi1-4lane.dtbo
-combined-dtb-vendor-camera-imx519-csi2-4lane.dtbo"
+combined-dtb-vendor-camera-imx519-csi2-4lane.dtbo
+combined-dtb-vendor-camera-imx219-csi1-2lane.dtbo
+combined-dtb-vendor-camera-imx219-csi2-2lane.dtbo"
 REQUIRED_TOOLS="camx-enum camx-capture camx-v4l2-bridge"
 REQUIRED_GST="libgsttachyoncam.so"
 

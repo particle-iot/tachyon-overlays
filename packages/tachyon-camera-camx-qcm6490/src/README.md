@@ -28,11 +28,13 @@ scenes under LED light come out with a cyan cast.
 
 The camera needs a device-tree overlay. **Installing the package does not
 enable anything** — it never touches `/boot/dtb_a`, which is a separate boot
-partition and yours to manage. Two overlays are staged for you to choose from:
+partition and yours to manage. Four overlays are staged for you to choose from:
 
 ```
 /usr/share/tachyon/dtbo/combined-dtb-vendor-camera-imx519-csi1-4lane.dtbo
 /usr/share/tachyon/dtbo/combined-dtb-vendor-camera-imx519-csi2-4lane.dtbo
+/usr/share/tachyon/dtbo/combined-dtb-vendor-camera-imx219-csi1-2lane.dtbo
+/usr/share/tachyon/dtbo/combined-dtb-vendor-camera-imx219-csi2-2lane.dtbo
 ```
 
 Copy whichever matches your board and add its name to `overlays.txt`:
@@ -58,34 +60,54 @@ overlays=combined-dtb-vendor-camera-imx519-csi1-4lane.dtbo combined-dtb-vendor-c
 
 # CSI1 camera plus a DSI panel
 overlays=combined-dtb-wlk2802.dtbo combined-dtb-vendor-camera-imx519-csi1-4lane.dtbo
+
+# the IMX219 instead of the IMX519 on either connector: swap that
+# connector's name, e.g. IMX219 on CSI1 with the IMX519 on CSI2
+overlays=combined-dtb-vendor-camera-imx219-csi1-2lane.dtbo combined-dtb-vendor-camera-imx519-csi2-4lane.dtbo
+
+# ... or the other way round, or two IMX219s
+overlays=combined-dtb-vendor-camera-imx519-csi1-4lane.dtbo combined-dtb-vendor-camera-imx219-csi2-2lane.dtbo
+overlays=combined-dtb-vendor-camera-imx219-csi1-2lane.dtbo combined-dtb-vendor-camera-imx219-csi2-2lane.dtbo
 ```
 
-Two things to watch out for when editing that line:
+In short: at most one of `imx519-csi1` / `imx219-csi1`, at most one of
+`imx519-csi2` / `imx219-csi2`, matching the module actually plugged into
+that connector.
+
+Three things to watch out for when editing that line:
 
 **CSI2 and the DSI panel cannot coexist.** They share one connector, steered by
-a mux on tlmm 68. The CSI2 overlay flips it to camera, so a panel on that
+a mux on tlmm 68. Either CSI2 overlay flips it to camera, so a panel on that
 connector goes dark. CSI1 has no such conflict.
 
 **Do not list an upstream camss camera overlay alongside these.** Both claim
 the same CSIPHY/CSID/VFE registers, and listing both leaves you with no camera
 at all — the failure looks like broken hardware rather than a bad config.
-The two CamX overlays here are fine together; it is the camss ones that clash.
+Any CSI1 overlay here is fine with any CSI2 one; it is the camss ones that clash.
+
+**One overlay per connector.** The IMX219 and IMX519 overlays of a connector
+describe the same sensor slot, so when switching a connector to the other
+sensor, replace its entry (or a camss overlay for that connector) rather than
+adding to it.
 
 ## Which connector is which
 
 | Overlay | Connector | cameraId | CSIPHY | CCI |
 |---|---|---|---|---|
-| `…-csi1-4lane.dtbo` | CSI1 | 0 | 3 | cci1 master 0 |
-| `…-csi2-4lane.dtbo` | CSI2 (shared with DSI) | 1 | 1 | cci0 master 1 |
+| `…-imx519-csi1-4lane.dtbo` | CSI1 | 0 | 3 | cci1 master 0 |
+| `…-imx519-csi2-4lane.dtbo` | CSI2 (shared with DSI) | 1 | 1 | cci0 master 1 |
+| `…-imx219-csi1-2lane.dtbo` | CSI1 | 0 | 3 | cci1 master 0 |
+| `…-imx219-csi2-2lane.dtbo` | CSI2 (shared with DSI) | 1 | 1 | cci0 master 1 |
 
 The HAL numbers only the cameras that probed, in cameraId order, so a lone
 CSI2 camera is camera 0 and needs no `CAMERA_ID` change; with both connectors
 CSI1 is 0 and CSI2 is 1.
 
-Both expect a **4-lane IMX519 with an AK7375 VCM** — that is the only
-combination validated so far. A 2-lane module fails in a particularly unhelpful
-way: probe, acquire and start all report success, and only StreamOn comes up
-with no frames. Behaviour with a fixed-focus module has not been tested.
+The IMX519 overlays expect a **4-lane IMX519 with an AK7375 VCM**; a 2-lane
+module on them fails in a particularly unhelpful way: probe, acquire and start
+all report success, and only StreamOn comes up with no frames. The IMX219
+overlays are for the 2-lane, fixed-focus IMX219 (Raspberry Pi camera v2 class).
+Swapping modules needs no change beyond `overlays.txt`.
 
 To go back, remove the name from `overlays.txt` and reboot. A bad overlay is
 skipped by the bootloader with the base device tree left intact, so nothing

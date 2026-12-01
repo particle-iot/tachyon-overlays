@@ -136,7 +136,9 @@ CAM_BINDINGS="$KERNEL/ubuntu/qcom/camera/camera_kt"
 [ -f "$CAM_BINDINGS/dt-bindings/msm-camera.h" ] \
     || { echo "camera_kt bindings not found under $CAM_BINDINGS" >&2; exit 1; }
 
-for port in csi1 csi2; do
+for ovl in imx519-csi1:imx519-csi1-4lane imx519-csi2:imx519-csi2-4lane \
+           imx219-csi1:imx219-csi1-2lane imx219-csi2:imx219-csi2-2lane; do
+  src=${ovl%%:*} out=${ovl#*:}
   (
     cd "$WORK/dt"
     # stderr is kept: cpp include errors and dtc's overlay/unit-address warnings
@@ -144,11 +146,11 @@ for port in csi1 csi2; do
     cpp -nostdinc -I. -I"$CAM_BINDINGS" -I"$KERNEL/include" \
         -I"$KERNEL/scripts/dtc/include-prefixes" \
         -undef -D__DTS__ -x assembler-with-cpp \
-        "qcm6490-tachyon-vendor-camera-imx519-${port}.dtso" -o "${port}.pp"
-    dtc -@ -I dts -O dtb -o "${port}.dtbo" "${port}.pp"
+        "qcm6490-tachyon-vendor-camera-${src}.dtso" -o "${src}.pp"
+    dtc -@ -I dts -O dtb -o "${src}.dtbo" "${src}.pp"
   )
-  install -m 644 "$WORK/dt/${port}.dtbo" \
-          "assets/dtbo/combined-dtb-vendor-camera-imx519-${port}-4lane.dtbo"
+  install -m 644 "$WORK/dt/${src}.dtbo" \
+          "assets/dtbo/combined-dtb-vendor-camera-${out}.dtbo"
 done
 
 # dtc only proves each overlay is well-formed. Whether one actually applies
@@ -185,7 +187,37 @@ if [ -n "$BASE_DTB" ]; then
         fdtget -l "$WORK/dt/merged.dtb" "/soc@0/$slot" >/dev/null 2>&1 \
             || { echo "dual-camera tree lost /soc@0/$slot" >&2; exit 1; }
     done
-    echo "== overlays apply to $(basename "$BASE_DTB"): csi1, csi2, and both together =="
+
+    # The IMX219 on either connector, alone and next to either sensor on the
+    # other. An IMX219 overlay replaces its connector's IMX519 one rather than
+    # joining it (same sensor node), so those pairs are deliberately not
+    # checked. Fixed focus: an IMX219 sensor node must not point at an
+    # actuator, or the KMD would route an actuator init packet to a device
+    # that is not there.
+    D1=assets/dtbo/combined-dtb-vendor-camera-imx219-csi1-2lane.dtbo
+    D2=assets/dtbo/combined-dtb-vendor-camera-imx219-csi2-2lane.dtbo
+    S1="qcom,cci1/qcom,cam-sensor0" S2="qcom,cci0/qcom,cam-sensor1"
+    check_imx219() {   # $1 = label, $2 = sensor nodes, $3 = those that are IMX219s, rest = dtbo list
+        label=$1 nodes=$2 imx219=$3; shift 3
+        check_merged "$label" "$@"
+        # A missing node would also make the actuator-src query below fail,
+        # so it has to be found first.
+        for node in $nodes; do
+            fdtget -l "$WORK/dt/merged.dtb" "/soc@0/$node" >/dev/null 2>&1 \
+                || { echo "'$label': merged tree has no /soc@0/$node" >&2; exit 1; }
+        done
+        for node in $imx219; do
+            if fdtget "$WORK/dt/merged.dtb" "/soc@0/$node" actuator-src >/dev/null 2>&1; then
+                echo "'$label': IMX219 sensor node $node carries an actuator-src" >&2; exit 1
+            fi
+        done
+    }
+    check_imx219 imx219-csi1               "$S1"     "$S1"     "$D1"
+    check_imx219 imx219-csi2               "$S2"     "$S2"     "$D2"
+    check_imx219 "imx219-csi1+imx519-csi2" "$S1 $S2" "$S1"     "$D1" "$C2"
+    check_imx219 "imx519-csi1+imx219-csi2" "$S1 $S2" "$S2"     "$C1" "$D2"
+    check_imx219 "imx219-csi1+imx219-csi2" "$S1 $S2" "$S1 $S2" "$D1" "$D2"
+    echo "== overlays apply to $(basename "$BASE_DTB"): imx519 csi1, csi2, both; imx219 csi1, csi2, with either sensor on the other, both =="
 else
     echo "== skipping fdtoverlay check (set BASE_DTB=/path/to/combined-dtb.dtb) =="
 fi
