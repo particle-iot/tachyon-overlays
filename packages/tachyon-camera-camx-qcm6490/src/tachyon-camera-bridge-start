@@ -50,6 +50,7 @@ esac
 # bad one, which the unit does not restart.
 IMAGE_KEYS="SHARPNESS:--sharpness MAX_EXPOSURE_MS:--max-exposure"
 IMAGE_KEYS+=" SATURATION:--saturation CONTRAST:--contrast LTM_CONTRAST:--ltm-contrast"
+IMAGE_KEYS+=" LOWLIGHT_SHARPNESS:--lowlight-sharpness LOWLIGHT_LTM_CONTRAST:--lowlight-ltm"
 image=()
 add_image() {   # <prefix>
     local pair var

@@ -254,6 +254,15 @@ int main(int argc, char **argv)
 				expo_init(settings, mx, hz == 60 ? 1000.0 / 120 : 10.0,
 				          1000.0 / (want_fps > 0 ? want_fps : 30));
 		}
+		/* CAMX_LOWLIGHT_SHARPNESS, CAMX_LOWLIGHT_LTM: as --lowlight-* */
+		double lsh = -1, lltm = TONE_UNSET;
+		if (env_num("CAMX_LOWLIGHT_SHARPNESS", 0, 6, 1, &lsh) && sh < 0) {
+			fprintf(stderr, "CAMX_LOWLIGHT_SHARPNESS ignored: without CAMX_SHARPNESS "
+			        "the sharpening is the tuning's own\n");
+			lsh = -1;
+		}
+		env_num("CAMX_LOWLIGHT_LTM", -100, 100, 0, &lltm);
+		tone_init(settings, (int)sh, (int)lsh, ltm, lltm);
 	}
 	meta_dump_n(settings, 6);
 	for (int a = 4; a < argc; a++) {
@@ -408,6 +417,7 @@ int main(int argc, char **argv)
 
 		/* hand the buffer straight back so the pipeline never runs dry */
 		expo_step(settings, next_frame);
+		tone_step(settings, next_frame);
 		struct camera3_capture_request req;
 		memset(&req, 0, sizeof(req));
 		req.frame_number = next_frame++;

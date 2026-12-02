@@ -259,6 +259,7 @@ static int v4l2_open_sink(const char *path, int w, int h, size_t frame_sz)
 enum {
 	IMG_SHARPNESS, IMG_MAX_EXPOSURE,
 	IMG_SATURATION, IMG_CONTRAST, IMG_LTM,
+	IMG_LOWLIGHT_SHARPNESS, IMG_LOWLIGHT_LTM,
 	IMG_N
 };
 static const struct {
@@ -272,6 +273,8 @@ static const struct {
 	[IMG_SATURATION]         = { "saturation",           -1,   10, 1, -1 },
 	[IMG_CONTRAST]           = { "contrast",             -1,   10, 1, -1 },
 	[IMG_LTM]                = { "ltm-contrast",       -100,  100, 0,  0 },
+	[IMG_LOWLIGHT_SHARPNESS] = { "lowlight-sharpness",   -1,    6, 1, -1 },
+	[IMG_LOWLIGHT_LTM]       = { "lowlight-ltm",       -100,  100, 0, TONE_UNSET },
 };
 #define OPT_IMG 0x100                  /* getopt value of g_img[k]: OPT_IMG + k */
 
@@ -344,6 +347,11 @@ static void usage(const char *argv0)
 "                       which CamX ignores)\n"
 "  --ltm-contrast N     local tone-map dynamic contrast, -100..100; 0 is the\n"
 "                       tuning's own\n"
+"  --lowlight-sharpness N  sharpness to ramp down to as ISO climbs from 250\n"
+"                       to 800 (dim light); ignored while sharpness is -1.\n"
+"                       -1 keeps the sharpness at every light level\n"
+"  --lowlight-ltm N     the same for --ltm-contrast; no ramp while unset or\n"
+"                       equal to --ltm-contrast (-1 is a value like any other)\n"
 "\n"
 "Holds the HAL3 camera open for as long as it runs; native clients such as\n"
 "camx-capture cannot use that camera meanwhile. Stops cleanly on SIGTERM.\n",
@@ -516,6 +524,14 @@ int main(int argc, char **argv)
 			img_s[k] = NULL;
 		}
 	}
+	/* Sharpness -1 hands sharpening back to the tuning, and its low-light
+	 * ramp with it: the ramp has no number to start from. */
+	if (img[IMG_LOWLIGHT_SHARPNESS] >= 0 && img[IMG_SHARPNESS] < 0) {
+		fprintf(stderr, "--lowlight-sharpness %s ignored: sharpness is the tuning's own\n",
+		        img_s[IMG_LOWLIGHT_SHARPNESS]);
+		img[IMG_LOWLIGHT_SHARPNESS] = -1;
+		img_s[IMG_LOWLIGHT_SHARPNESS] = NULL;
+	}
 	/* Another sensor's set does not apply here: a mistake in it is only reported. */
 	for (int i = 0; i < NSENSORS; i++) {
 		for (int k = 0; i != si && k < IMG_N; k++) {
@@ -631,6 +647,8 @@ int main(int argc, char **argv)
 		expo_init(settings, img[IMG_MAX_EXPOSURE],     /* says why if it cannot */
 		          antibanding == AE_ANTIBANDING_50HZ ? 10.0 : 1000.0 / 120,
 		          1000.0 / 30 /* CamX's default rate; not pinned here */);
+	tone_init(settings, (int)img[IMG_SHARPNESS], (int)img[IMG_LOWLIGHT_SHARPNESS],
+	          img[IMG_LTM], img[IMG_LOWLIGHT_LTM]);
 
 	uint32_t next_frame = 0;
 	for (int k = 0; k < NBUF; k++) {
@@ -784,6 +802,9 @@ int main(int argc, char **argv)
 			if (g_expo.enabled && res.have)
 				x += snprintf(extra + x, sizeof(extra) - x, ", exposure %.1f ms ISO %.0f",
 				              g_expo.cur_ms, res.iso);
+			if (g_tone.enabled)
+				x += snprintf(extra + x, sizeof(extra) - x, ", sharpness %.0f LTM %.0f",
+				              g_tone.sharp_cur, g_tone.ltm_cur);
 			printf("%lu pushed, %lu dropped, %.1f fps%s\n",
 			       pushed, dropped, el > 0 ? pushed / el : 0.0, extra);
 		}
@@ -805,6 +826,7 @@ int main(int argc, char **argv)
 					idle = 0;
 					meta_set(settings, TAG_AF_MODE, AF_MODE_CONTINUOUS);
 					expo_resume(next_frame);
+					tone_resume(next_frame);
 					printf("consumer attached, full rate, AF resumed\n");
 					fflush(stdout);
 				}
@@ -837,8 +859,10 @@ int main(int argc, char **argv)
 		 * 20 <-> 30 ms every 4 s). When a consumer attaches, steering
 		 * waits for frames requested at full rate (expo_resume()).
 		 */
-		if (!idle)
+		if (!idle) {
 			expo_step(settings, next_frame);
+			tone_step(settings, next_frame);
+		}
 
 		/* Hand the buffer back so the pipeline never runs dry. */
 		struct camera3_capture_request req;

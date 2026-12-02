@@ -836,4 +836,116 @@ __attribute__((unused)) static void expo_resume(uint32_t next_frame)
 #define TAG_LTM_DYN_CONTRAST   0x805d0000u  /* float -100..100 */
 
 
+/*
+ * ---- low-light ramp for sharpening and local contrast ----
+ *
+ * Sharpening and LTM that clear haze in good light turn noise into grain at
+ * high gain (ISO ~1090: noise 7.3 at sharpness 6 / LTM 30, 3.6 at 2 / 0, no
+ * detail lost). So both follow the gain: the configured values up to
+ * TONE_ISO_LO, the low-light values from TONE_ISO_HI, linear in between. ISO
+ * is smoothed and changes are TONE_HOLD frames apart, so nothing pumps.
+ */
+#define TONE_ISO_LO 250.0
+#define TONE_ISO_HI 800.0
+#define TONE_HOLD   15
+
+static struct {
+	int      enabled;
+	int      ctl_sharp, ctl_ltm;
+	double   sharp_b, sharp_d, sharp_cur;
+	double   ltm_b, ltm_d, ltm_cur;
+	double   iso_avg;
+	uint32_t next_ok, last_frame, from;
+} g_tone;
+
+/* sharp_d < 0 / ltm_d == TONE_UNSET leaves that control fixed, and so does a
+ * low-light value equal to the bright one - the only way to say "no LTM ramp"
+ * with a number, as every LTM value is a valid target. The bright values must
+ * already be in the request; LTM is added if it is not. */
+#define TONE_UNSET (-1000.0)
+#define TONE_ABS(x) ((x) < 0 ? -(x) : (x))
+__attribute__((unused)) static int tone_init(void *settings, int sharp_b, int sharp_d,
+                                             double ltm_b, double ltm_d)
+{
+	g_tone.ctl_sharp = sharp_b >= 0 && sharp_d >= 0 && sharp_d != sharp_b;
+	g_tone.ctl_ltm   = ltm_d != TONE_UNSET && ltm_d != ltm_b;
+	if (!g_tone.ctl_sharp && !g_tone.ctl_ltm)
+		return 0;
+	g_tone.sharp_b = g_tone.sharp_cur = sharp_b;
+	g_tone.sharp_d = sharp_d;
+	g_tone.ltm_b = g_tone.ltm_cur = ltm_b;
+	g_tone.ltm_d = ltm_d;
+	if (g_tone.ctl_ltm && meta_put(settings, TAG_LTM_DYN_CONTRAST, 2, ltm_b) != 0) {
+		fprintf(stderr, "low-light ramp: no room in the request for the LTM tag, "
+		        "LTM stays fixed\n");
+		g_tone.ctl_ltm = 0;
+	}
+	g_tone.next_ok = EXPO_SETTLE_FRAMES;
+	g_tone.enabled = g_tone.ctl_sharp || g_tone.ctl_ltm;
+	printf("low-light ramp: ISO %.0f..%.0f, sharpness %s%d -> %d, LTM %s%.0f -> %.0f\n",
+	       TONE_ISO_LO, TONE_ISO_HI,
+	       g_tone.ctl_sharp ? "" : "(fixed) ", sharp_b, g_tone.ctl_sharp ? sharp_d : sharp_b,
+	       g_tone.ctl_ltm ? "" : "(fixed) ", ltm_b, g_tone.ctl_ltm ? ltm_d : ltm_b);
+	return 0;
+}
+
+/* Call once per frame before resubmitting. Returns 1 when it changed a value. */
+__attribute__((unused)) static int tone_step(void *settings, uint32_t next_frame)
+{
+	if (!g_tone.enabled)
+		return 0;
+	struct result_info r = result_get();
+	if (!r.have || r.frame == g_tone.last_frame || (int32_t)(r.frame - g_tone.from) < 0)
+		return 0;
+	g_tone.last_frame = r.frame;
+	g_tone.iso_avg = g_tone.iso_avg > 0 ? 0.9 * g_tone.iso_avg + 0.1 * r.iso : r.iso;
+	if ((int32_t)(r.frame - g_tone.next_ok) < 0)
+		return 0;
+	double t = (g_tone.iso_avg - TONE_ISO_LO) / (TONE_ISO_HI - TONE_ISO_LO);
+	t = t < 0 ? 0 : t > 1 ? 1 : t;
+	int changed = 0;
+	if (g_tone.ctl_sharp) {
+		double want = g_tone.sharp_b + (g_tone.sharp_d - g_tone.sharp_b) * t;
+		if (TONE_ABS(want - g_tone.sharp_cur) >= 0.75 || (t == 0 || t == 1)) {
+			double v = (double)(long)(want + 0.5);
+			if (v != g_tone.sharp_cur) {
+				g_tone.sharp_cur = v;
+				meta_set(settings, TAG_SHARPNESS_STRENGTH, v);
+				changed = 1;
+			}
+		}
+	}
+	if (g_tone.ctl_ltm) {
+		double want = g_tone.ltm_b + (g_tone.ltm_d - g_tone.ltm_b) * t;
+		if (TONE_ABS(want - g_tone.ltm_cur) >= 4 || (t == 0 || t == 1)) {
+			double v = 5.0 * (double)(long)(want / 5.0 + (want < 0 ? -0.5 : 0.5));
+			if (t == 0) v = g_tone.ltm_b;
+			if (t == 1) v = g_tone.ltm_d;
+			if (v != g_tone.ltm_cur) {
+				g_tone.ltm_cur = v;
+				meta_set(settings, TAG_LTM_DYN_CONTRAST, v);
+				changed = 1;
+			}
+		}
+	}
+	if (changed) {
+		printf("low-light ramp: ISO ~%.0f -> sharpness %.0f, LTM %.0f\n",
+		       g_tone.iso_avg, g_tone.sharp_cur, g_tone.ltm_cur);
+		fflush(stdout);
+		g_tone.next_ok = next_frame + TONE_HOLD;
+	}
+	return changed;
+}
+
+/* The ramp's counterpart of expo_resume(): slow-rate results stay out of the
+ * ISO average, which starts over from the first frame requested at full rate
+ * rather than carrying on from before the pause. */
+__attribute__((unused)) static void tone_resume(uint32_t next_frame)
+{
+	g_tone.from = next_frame;
+	g_tone.iso_avg = 0;
+	g_tone.next_ok = next_frame + EXPO_RESETTLE_FRAMES;
+}
+
+
 #endif /* CAMX_HAL_H */

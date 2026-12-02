@@ -74,6 +74,16 @@ ANTIBANDING=auto
 #CONTRAST=-1
 #LTM_CONTRAST=0
 
+# Low light: the values the sharpening and LTM above ramp to as ISO rises from
+# 250 to 800 (with MAX_EXPOSURE_MS set, only once exposure is at its cap), so
+# dim scenes do not turn grainy. LOWLIGHT_SHARPNESS=-1 keeps the sharpening
+# as it is at every light level. For LTM every value is a target, -1 included:
+# LOWLIGHT_LTM_CONTRAST left empty, or set equal to LTM_CONTRAST, keeps it as
+# it is. While SHARPNESS is -1 (the tuning's own) LOWLIGHT_SHARPNESS is
+# ignored: there is no number to ramp from.
+#LOWLIGHT_SHARPNESS=-1
+#LOWLIGHT_LTM_CONTRAST=
+
 # Maximum time graphical boot may wait for CamX to produce its first real
 # capture frame. This closes the WirePlumber discovery race, but it must remain
 # bounded: unplugging an optional camera must not prevent the login screen.
