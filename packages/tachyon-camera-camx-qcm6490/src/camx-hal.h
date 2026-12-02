@@ -816,4 +816,24 @@ __attribute__((unused)) static void expo_resume(uint32_t next_frame)
 }
 
 
+/*
+ * ---- colour and tone ----
+ *
+ * On the borrowed tuning the IMX219 picture is washed out (darkest 1% at luma
+ * 47, mean chroma 4.7). Qualcomm's vendor controls fix it without touching
+ * the tuning: saturation (0..10; the request template carries 5), contrast
+ * level and LTM dynamic contrast (-100..100, local contrast, i.e. de-haze).
+ * 6/6/15 took that black to ~30 with nothing crushed; contrast is the one that
+ * crushes shadows when pushed.
+ *
+ * Contrast and LTM are not in the template, and leaving them out is the
+ * tuning's own. LTM 0 measures the same. Contrast 0 is ignored by CamX (1..10
+ * are the levels), and 5 is not neutral: on the IMX219 it lifted the darkest
+ * 1% from luma 35 to 40, where 6 matched the tuning's own.
+ */
+#define TAG_CONTRAST_LEVEL     0x80030000u  /* int32 1..10 */
+#define TAG_SATURATION         0x80a30000u  /* int32 0..10 */
+#define TAG_LTM_DYN_CONTRAST   0x805d0000u  /* float -100..100 */
+
+
 #endif /* CAMX_HAL_H */

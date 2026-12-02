@@ -235,6 +235,18 @@ int main(int argc, char **argv)
 		double sh = -1, mx = 0;
 		if (env_num("CAMX_SHARPNESS", 0, 6, 1, &sh))
 			meta_set(settings, TAG_SHARPNESS_STRENGTH, sh);
+		/* CAMX_SATURATION=0..10, CAMX_CONTRAST=1..10, CAMX_LTM=-100..100; as
+		 * in the bridge, LTM 0 is the tuning's own and leaves the tag out */
+		double sat, con, ltm = 0;
+		if (env_num("CAMX_SATURATION", 0, 10, 1, &sat) &&
+		    meta_put(settings, TAG_SATURATION, 1, sat) != 0)
+			fprintf(stderr, "CAMX_SATURATION not applied: no room in the request\n");
+		if (env_num("CAMX_CONTRAST", 1, 10, 1, &con) &&
+		    meta_put(settings, TAG_CONTRAST_LEVEL, 1, con) != 0)
+			fprintf(stderr, "CAMX_CONTRAST not applied: no room in the request\n");
+		if (env_num("CAMX_LTM", -100, 100, 0, &ltm) && ltm != 0 &&
+		    meta_put(settings, TAG_LTM_DYN_CONTRAST, 2, ltm) != 0)
+			fprintf(stderr, "CAMX_LTM not applied: no room in the request\n");
 		if (env_num("CAMX_MAXEXP_MS", 0, 1000, 0, &mx) && mx > 0) {
 			if (hz != 50 && hz != 60)
 				fprintf(stderr, "CAMX_MAXEXP_MS ignored: needs CAMX_MAINS=50 or 60\n");

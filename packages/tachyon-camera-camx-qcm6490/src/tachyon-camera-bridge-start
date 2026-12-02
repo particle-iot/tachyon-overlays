@@ -49,6 +49,7 @@ esac
 # opening anything and the fitted sensor's once it knows, and exits 2 on a
 # bad one, which the unit does not restart.
 IMAGE_KEYS="SHARPNESS:--sharpness MAX_EXPOSURE_MS:--max-exposure"
+IMAGE_KEYS+=" SATURATION:--saturation CONTRAST:--contrast LTM_CONTRAST:--ltm-contrast"
 image=()
 add_image() {   # <prefix>
     local pair var

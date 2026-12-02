@@ -66,6 +66,14 @@ ANTIBANDING=auto
 # time (30 ms at 50 Hz, 25 ms at 60 Hz): longer would lower the frame rate.
 #MAX_EXPOSURE_MS=0
 
+# Colour and tone: SATURATION 0..10, CONTRAST 1..10, LTM_CONTRAST (local
+# contrast) -100..100. -1, or 0 for LTM_CONTRAST, is the tuning's own; for
+# CONTRAST so is 0, which CamX ignores. CONTRAST=5 is not neutral, a little
+# flatter than the tuning's own. Higher contrast is what crushes shadows first.
+#SATURATION=-1
+#CONTRAST=-1
+#LTM_CONTRAST=0
+
 # Maximum time graphical boot may wait for CamX to produce its first real
 # capture frame. This closes the WirePlumber discovery race, but it must remain
 # bounded: unplugging an optional camera must not prevent the login screen.

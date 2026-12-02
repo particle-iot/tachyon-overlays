@@ -258,6 +258,7 @@ static int v4l2_open_sink(const char *path, int w, int h, size_t frame_sz)
  */
 enum {
 	IMG_SHARPNESS, IMG_MAX_EXPOSURE,
+	IMG_SATURATION, IMG_CONTRAST, IMG_LTM,
 	IMG_N
 };
 static const struct {
@@ -268,6 +269,9 @@ static const struct {
 } g_img[IMG_N] = {
 	[IMG_SHARPNESS]          = { "sharpness",            -1,    6, 1, -1 },
 	[IMG_MAX_EXPOSURE]       = { "max-exposure",          0, 1000, 0,  0 },
+	[IMG_SATURATION]         = { "saturation",           -1,   10, 1, -1 },
+	[IMG_CONTRAST]           = { "contrast",             -1,   10, 1, -1 },
+	[IMG_LTM]                = { "ltm-contrast",       -100,  100, 0,  0 },
 };
 #define OPT_IMG 0x100                  /* getopt value of g_img[k]: OPT_IMG + k */
 
@@ -304,6 +308,16 @@ static const char *img_pick(const char *(*val)[IMG_N], int s, int k, int *from)
 	return NULL;
 }
 
+/* Put setting k into the request. The "sensor:" line has already listed it as
+ * in force, so a request without room for the tag gets a line saying it is
+ * not applied after all. */
+static void img_put(void *settings, int k, uint32_t tag, int type, double v)
+{
+	if (meta_put(settings, tag, type, v) != 0)
+		fprintf(stderr, "--%s %g not applied: no room in the request for its tag\n",
+		        g_img[k].opt, v);
+}
+
 static void usage(const char *argv0)
 {
 	fprintf(stderr,
@@ -325,6 +339,11 @@ static void usage(const char *argv0)
 "                       (less noise, more motion blur). Needs --antibanding\n"
 "                       50 or 60 to keep exposures in step with the lights.\n"
 "                       0 leaves exposure to AE\n"
+"  --saturation N       0..10 (tuning default 5); -1 is the tuning's own\n"
+"  --contrast N         contrast level 1..10; -1 is the tuning's own (so is 0,\n"
+"                       which CamX ignores)\n"
+"  --ltm-contrast N     local tone-map dynamic contrast, -100..100; 0 is the\n"
+"                       tuning's own\n"
 "\n"
 "Holds the HAL3 camera open for as long as it runs; native clients such as\n"
 "camx-capture cannot use that camera meanwhile. Stops cleanly on SIGTERM.\n",
@@ -602,6 +621,12 @@ int main(int argc, char **argv)
 	meta_set(settings, TAG_AE_ANTIBANDING, antibanding);
 	if (img[IMG_SHARPNESS] >= 0)
 		meta_set(settings, TAG_SHARPNESS_STRENGTH, img[IMG_SHARPNESS]);
+	if (img[IMG_SATURATION] >= 0)
+		img_put(settings, IMG_SATURATION, TAG_SATURATION, 1, img[IMG_SATURATION]);
+	if (img[IMG_CONTRAST] >= 1)          /* CamX ignores 0: the tuning's own */
+		img_put(settings, IMG_CONTRAST, TAG_CONTRAST_LEVEL, 1, img[IMG_CONTRAST]);
+	if (img[IMG_LTM] != 0)
+		img_put(settings, IMG_LTM, TAG_LTM_DYN_CONTRAST, 2, img[IMG_LTM]);
 	if (img[IMG_MAX_EXPOSURE] > 0)       /* only with 50 or 60, see above */
 		expo_init(settings, img[IMG_MAX_EXPOSURE],     /* says why if it cannot */
 		          antibanding == AE_ANTIBANDING_50HZ ? 10.0 : 1000.0 / 120,
