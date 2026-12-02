@@ -579,4 +579,241 @@ __attribute__((unused)) static int meta_add(void *blob, uint32_t tag, int type, 
 	return 0;
 }
 
+/*
+ * ---- per-result readout ----
+ * CamX delivers each result's metadata in partial callbacks on its own
+ * thread. The values the loops below steer by are copied out under one lock,
+ * so the main thread never pairs one frame's ISO with another frame's number.
+ */
+#define TAG_SENSOR_EXPOSURE_TIME  0x000e0000u   /* int64 ns */
+#define TAG_SENSOR_FRAME_DURATION 0x000e0001u   /* int64 ns */
+#define TAG_SENSOR_SENSITIVITY    0x000e0002u   /* int32 ISO */
+
+static struct result_info {
+	int      have;
+	uint32_t frame;                 /* the result the ISO came from */
+	double   iso;
+} g_result;
+static pthread_mutex_t g_result_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void result_record(uint32_t frame, const void *meta)
+{
+	double iso;
+	if (meta_get(meta, TAG_SENSOR_SENSITIVITY, &iso) != 0)
+		return;
+	pthread_mutex_lock(&g_result_lock);
+	g_result = (struct result_info){ 1, frame, iso };
+	pthread_mutex_unlock(&g_result_lock);
+}
+
+__attribute__((unused)) static struct result_info result_get(void)
+{
+	pthread_mutex_lock(&g_result_lock);
+	struct result_info r = g_result;
+	pthread_mutex_unlock(&g_result_lock);
+	return r;
+}
+
+
+/*
+ * ---- long-exposure preference ----
+ *
+ * The borrowed tuning's AE keeps exposure near one mains period and makes up
+ * the rest with gain (ISO ~290 indoors), which noise reduction smears into a
+ * painted look. With the iso_exp_priority tags the exposure is set here and
+ * AE only picks the gain; this loop moves the exposure so that gain stays
+ * between EXPO_ISO_LOW and EXPO_ISO_HIGH. Exposures are whole mains periods,
+ * so lights do not band. Under one period they are continuous: the loop goes
+ * there only once the gain is at its floor, as AE itself would, or when the
+ * cap is under one period.
+ */
+#define TAG_ISO_EXP_PRIORITY_VALUE  0x80040000u  /* int64: exposure ns */
+#define TAG_ISO_EXP_PRIORITY_SELECT 0x80040002u  /* int32: 1 = exposure */
+#define TAG_SHARPNESS_STRENGTH      0x80020000u  /* int32 0..6 */
+#define EXPO_ISO_HIGH 125.0
+#define EXPO_ISO_LOW   70.0
+#define EXPO_ISO_FLOOR 60.0          /* gain at its floor: the sensors bottom out at ISO 54 */
+#define EXPO_ISO_AIM  100.0
+#define EXPO_SETTLE_FRAMES 20        /* AE's first frames are not converged */
+#define EXPO_RESETTLE_FRAMES 6       /* a change reaches the sensor, AE re-settles */
+#define EXPO_REVERSE_MS  2000        /* before a move may undo the last */
+#define EXPO_MIN_MS    0.1
+
+static struct {
+	int      enabled, last_dir;
+	double   band_ms, max_ms, cur_ms;
+	uint32_t wait_until;             /* first result shot with cur_ms */
+	uint64_t moved_ns;
+} g_expo;
+
+/*
+ * The exposure to move to for a measured ISO, or cur. The candidates are the
+ * whole periods either side of the ideal exposure (the ideal itself below one
+ * period); one is taken only if the ISO it predicts would not call for the
+ * opposite move straight away, so the loop cannot bounce between two steps.
+ */
+static double expo_next(double cur, double iso)
+{
+	double band = g_expo.band_ms;
+	double want = cur * iso / EXPO_ISO_AIM;
+	if (want > g_expo.max_ms) want = g_expo.max_ms;
+	if (want < EXPO_MIN_MS)   want = EXPO_MIN_MS;
+	/* Under one period the lights band. Leave one period only once the gain
+	 * is at its floor, and come back as soon as the gain there is in range:
+	 * 10 ms at ISO 65 stays, 6.5 ms at ISO 140 goes to 10 ms, not 9.1. */
+	if (want < band && band <= g_expo.max_ms + 1e-6) {
+		if (cur >= band && iso >= EXPO_ISO_FLOOR)
+			return cur;
+		if (want > cur && iso * cur / band >= EXPO_ISO_LOW)
+			want = band;
+	}
+	double cand[2] = { want, want };
+	if (want >= band) {
+		double n = (double)(long)(want / band);
+		cand[0] = n * band;
+		cand[1] = (n + 1) * band;
+	}
+	int up = want > cur;
+	double best = cur, best_err = 0;
+	for (int i = 0; i < 2; i++) {
+		double e = cand[i], pred = iso * cur / e;
+		if (e > g_expo.max_ms + 1e-6 || (up ? e <= cur : e >= cur))
+			continue;
+		if (up ? pred < EXPO_ISO_LOW : pred > EXPO_ISO_HIGH)
+			continue;
+		double err = pred > EXPO_ISO_AIM ? pred / EXPO_ISO_AIM : EXPO_ISO_AIM / pred;
+		if (best == cur || err < best_err) {
+			best = e;
+			best_err = err;
+		}
+	}
+	return best;
+}
+
+/* Patch the tag if the request already carries it, append it otherwise. */
+__attribute__((unused)) static int meta_put(void *blob, uint32_t tag, int type, double val)
+{
+	struct cam_meta *m = blob;
+	struct cam_meta_entry *e = meta_entries(blob);
+	for (uint32_t i = 0; i < m->entry_count; i++)
+		if (e[i].tag == tag)
+			return meta_set(blob, tag, val);
+	return meta_add(blob, tag, type, val);
+}
+
+/* max_ms: longest exposure; band_ms: mains half-period - 10 for 50 Hz, 8.333
+ * for 60 Hz; frame_ms: the stream's frame time. A longer exposure than the
+ * frame does not get clamped: CamX stretches the frame and the rate drops
+ * (measured 40 ms -> 24.6 fps), so the cap stays under the frame time.
+ * Returns -1, saying why, with the request untouched when it cannot take
+ * the exposure over. */
+__attribute__((unused)) static int expo_init(void *settings, double max_ms, double band_ms,
+                                             double frame_ms)
+{
+	static const struct { uint32_t tag; uint8_t type; } tags[2] = {
+		{ TAG_ISO_EXP_PRIORITY_SELECT, 1 /* int32 */ },
+		{ TAG_ISO_EXP_PRIORITY_VALUE,  3 /* int64 */ },
+	};
+	const struct cam_meta *m = settings;
+	const struct cam_meta_entry *e = meta_entries(settings);
+	if (max_ms > frame_ms - 1)
+		max_ms = frame_ms - 1;
+	if (!(max_ms >= EXPO_MIN_MS)) {
+		fprintf(stderr, "exposure preference: cap %g ms is under %g ms, leaving AE alone\n",
+		        max_ms, EXPO_MIN_MS);
+		return -1;
+	}
+	/* Both tags or neither, never half a setting. A tag the request already
+	 * carries is patched, so it must be there once and of the type written;
+	 * a missing one is appended, so there must be room for it. */
+	uint32_t add_entries = 0, add_data = 0;
+	for (int t = 0; t < 2; t++) {
+		int n = 0;
+		for (uint32_t i = 0; i < m->entry_count; i++) {
+			if (e[i].tag != tags[t].tag)
+				continue;
+			if (++n > 1) {
+				fprintf(stderr, "exposure preference: request carries tag 0x%08x twice, "
+				        "leaving AE alone\n", tags[t].tag);
+				return -1;
+			}
+			if (e[i].type != tags[t].type || e[i].count != 1) {
+				fprintf(stderr, "exposure preference: request carries tag 0x%08x as %s x%u, "
+				        "not %s x1, leaving AE alone\n", tags[t].tag, meta_type_name(e[i].type),
+				        e[i].count, meta_type_name(tags[t].type));
+				return -1;
+			}
+		}
+		if (!n) {
+			add_entries++;
+			if (meta_type_size[tags[t].type] > 4)
+				add_data += ALIGN_UP(meta_type_size[tags[t].type], 8);
+		}
+	}
+	if (m->entry_count + add_entries > m->entry_capacity ||
+	    (add_data && ALIGN_UP(m->data_count, 8) + add_data > m->data_capacity)) {
+		fprintf(stderr, "exposure preference: no room in the request for its tags, "
+		        "leaving AE alone\n");
+		return -1;
+	}
+	g_expo.band_ms = band_ms;
+	g_expo.max_ms  = max_ms >= band_ms ? (double)(int)(max_ms / band_ms) * band_ms : max_ms;
+	g_expo.cur_ms  = 2 * band_ms < g_expo.max_ms ? 2 * band_ms : g_expo.max_ms;
+	meta_put(settings, TAG_ISO_EXP_PRIORITY_SELECT, 1, 1);
+	meta_put(settings, TAG_ISO_EXP_PRIORITY_VALUE, 3, g_expo.cur_ms * 1e6);
+	g_expo.wait_until = EXPO_SETTLE_FRAMES;
+	g_expo.enabled = 1;
+	printf("exposure preference: cap %.1f ms in %.2f ms steps, start %.1f ms\n",
+	       g_expo.max_ms, band_ms, g_expo.cur_ms);
+	return 0;
+}
+
+/* Call once per frame before resubmitting; next_frame is the frame number the
+ * next request will carry. Returns 1 when it changed the exposure. */
+__attribute__((unused)) static int expo_step(void *settings, uint32_t next_frame)
+{
+	if (!g_expo.enabled)
+		return 0;
+	struct result_info r = result_get();
+	if (!r.have || (int32_t)(r.frame - g_expo.wait_until) < 0)
+		return 0;                       /* still the old exposure */
+	if (r.iso >= EXPO_ISO_LOW && r.iso <= EXPO_ISO_HIGH)
+		return 0;
+	double want = expo_next(g_expo.cur_ms, r.iso);
+	if (want == g_expo.cur_ms)
+		return 0;
+	/*
+	 * Undoing the last move waits EXPO_REVERSE_MS, so a reading that did not
+	 * follow the exposure cannot make the loop hunt - unless the gain is at
+	 * the floor or above twice EXPO_ISO_HIGH: then the scene itself changed.
+	 */
+	int dir = want > g_expo.cur_ms ? 1 : -1;
+	int clear = r.iso < EXPO_ISO_FLOOR || r.iso > 2 * EXPO_ISO_HIGH;
+	uint64_t now = clock_ns(CLOCK_MONOTONIC);
+	if (dir == -g_expo.last_dir && !clear &&
+	    now - g_expo.moved_ns < EXPO_REVERSE_MS * 1000000ull)
+		return 0;
+	printf("exposure %.2f -> %.2f ms (ISO was %.0f)\n", g_expo.cur_ms, want, r.iso);
+	fflush(stdout);
+	g_expo.cur_ms = want;
+	g_expo.last_dir = dir;
+	g_expo.moved_ns = now;
+	meta_set(settings, TAG_ISO_EXP_PRIORITY_VALUE, want * 1e6);
+	g_expo.wait_until = next_frame + EXPO_RESETTLE_FRAMES;
+	return 1;
+}
+
+/*
+ * For a client that stops calling expo_step() while it requests frames only
+ * now and then (the bridge with nobody watching): call this when full rate
+ * resumes, before requesting next_frame. The results still in flight were
+ * requested at the slow rate, where AE lags, so the loop waits for frames
+ * requested at full rate, with the same allowance as after a move.
+ */
+__attribute__((unused)) static void expo_resume(uint32_t next_frame)
+{
+	g_expo.wait_until = next_frame + EXPO_RESETTLE_FRAMES;
+}
+
+
 #endif /* CAMX_HAL_H */

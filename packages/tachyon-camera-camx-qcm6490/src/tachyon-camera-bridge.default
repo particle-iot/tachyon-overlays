@@ -49,6 +49,23 @@ FORMAT=yuyv
 # only if banding shows under artificial light.
 ANTIBANDING=auto
 
+# Image settings, all optional. KEY applies to every sensor; IMX219_KEY or
+# IMX519_KEY to that sensor only, over KEY (e.g. IMX219_SHARPNESS=4). Left
+# unset or empty, a key is not passed and the bridge's default applies. The
+# bridge checks the values of the sensor it opened: a bad one stops it, a bad
+# one for the other sensor is only logged.
+
+# ISP sharpening, 0..6; -1 is the tuning's own.
+#SHARPNESS=-1
+
+# Prefer exposure time over gain, up to this many milliseconds; 0 leaves
+# exposure to AE. The tuning's AE holds exposure near one mains period and
+# makes up the rest with gain (ISO ~290 indoors), which noise reduction smears;
+# with 30 the same scene runs 30 ms at ISO ~95. Brightness stays AE's. Costs
+# motion blur, and needs ANTIBANDING=50 or 60. Kept under the 33 ms frame
+# time (30 ms at 50 Hz, 25 ms at 60 Hz): longer would lower the frame rate.
+#MAX_EXPOSURE_MS=0
+
 # Maximum time graphical boot may wait for CamX to produce its first real
 # capture frame. This closes the WirePlumber discovery race, but it must remain
 # bounded: unplugging an optional camera must not prevent the login screen.

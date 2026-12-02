@@ -107,7 +107,8 @@ The IMX519 overlays expect a **4-lane IMX519 with an AK7375 VCM**; a 2-lane
 module on them fails in a particularly unhelpful way: probe, acquire and start
 all report success, and only StreamOn comes up with no frames. The IMX219
 overlays are for the 2-lane, fixed-focus IMX219 (Raspberry Pi camera v2 class).
-Swapping modules needs no change beyond `overlays.txt`.
+The bridge tells which sensor each connector has and applies that sensor's
+image settings, so swapping modules needs no change beyond `overlays.txt`.
 
 To go back, remove the name from `overlays.txt` and reboot. A bad overlay is
 skipped by the bootloader with the base device tree left intact, so nothing

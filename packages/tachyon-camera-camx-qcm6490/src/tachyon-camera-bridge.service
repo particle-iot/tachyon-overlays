@@ -73,8 +73,11 @@ TimeoutStopSec=30
 # recovers on its own; stopping should be immediate.
 Restart=on-failure
 RestartSec=15
-# Not on 3, "no camera to stream" (see EXIT_NO_CAMERA in camx-v4l2-bridge.c).
-RestartPreventExitStatus=3
+# Not on 3, "no camera to stream" (see EXIT_NO_CAMERA in camx-v4l2-bridge.c),
+# nor on 2, an option the bridge rejects, such as an image setting out of
+# range: restarting cannot fix either. (The start script's own checks of the
+# other config keys exit 1, and are retried within the start limit above.)
+RestartPreventExitStatus=2 3
 
 [Install]
 WantedBy=multi-user.target

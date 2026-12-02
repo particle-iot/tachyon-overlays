@@ -41,6 +41,32 @@ case "$ANTIBANDING" in
     *) die "ANTIBANDING must be 50, 60 or auto, got '$ANTIBANDING'" ;;
 esac
 
+# ---- image settings ----------------------------------------------------
+# KEY applies to every sensor, IMX219_KEY / IMX519_KEY to that sensor only,
+# over KEY; unset or empty keys are not passed. They are not checked here:
+# only the bridge learns which sensor is fitted, and a mistake in the other
+# sensor's keys must not stop this one. It checks the common values before
+# opening anything and the fitted sensor's once it knows, and exits 2 on a
+# bad one, which the unit does not restart.
+IMAGE_KEYS="SHARPNESS:--sharpness MAX_EXPOSURE_MS:--max-exposure"
+image=()
+add_image() {   # <prefix>
+    local pair var
+    for pair in $IMAGE_KEYS; do
+        var=$1${pair%%:*}
+        if [[ -n "${!var-}" ]]; then
+            image+=("${pair#*:}" "${!var}")
+        fi
+    done
+}
+add_image ""
+for sensor in imx219 imx519; do
+    n=${#image[@]}
+    image+=(--sensor "$sensor")
+    add_image "${sensor^^}_"
+    (( ${#image[@]} > n + 2 )) || image=("${image[@]:0:n}")
+done
+
 [[ -x "$BRIDGE" ]] || die "$BRIDGE missing - is tachyon-camera-camx-qcm6490 installed?"
 
 # ---- loopback module ---------------------------------------------------
@@ -79,4 +105,5 @@ actual=$(<"$name_file")
 [[ "$actual" == "$CARD_LABEL" ]] || die "$DEVICE points at '$actual', expected '$CARD_LABEL'"
 
 exec "$BRIDGE" --v4l2-output "$DEVICE" --camera "$CAMERA_ID" \
-     --size "${WIDTH}x${HEIGHT}" --format "$FORMAT" --antibanding "$ANTIBANDING"
+     --size "${WIDTH}x${HEIGHT}" --format "$FORMAT" --antibanding "$ANTIBANDING" \
+     "${image[@]}"

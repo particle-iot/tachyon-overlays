@@ -117,6 +117,17 @@ static void trace_af(uint32_t frame, const void *meta)
 	fflush(stdout);
 }
 
+static int g_af_debug;
+
+/* Every result's metadata passes here: AF tracing on request, and the
+ * readouts the exposure loop and the status line use. */
+static void result_hook(uint32_t frame, const void *meta)
+{
+	if (g_af_debug)
+		trace_af(frame, meta);
+	result_record(frame, meta);
+}
+
 /*
  * Is anyone other than us holding the sink open?
  *
@@ -232,6 +243,67 @@ static int v4l2_open_sink(const char *path, int w, int h, size_t frame_sz)
 	return fd;
 }
 
+/*
+ * ---- image settings ----
+ *
+ * One set for every sensor, plus after --sensor NAME a set for that sensor
+ * alone. A setting comes from the set of the sensor the bridge opens if given
+ * there, else from the common set, else it is off: the tuning's own. CamX
+ * reports no sensor name, so the width of the pixel array tells the sensors
+ * apart.
+ *
+ * Values are checked when they come into use: the common set before anything
+ * is opened, a sensor's set once it is the one fitted. A bad value for the
+ * other sensor is only reported, so it cannot keep this one from starting.
+ */
+enum {
+	IMG_SHARPNESS, IMG_MAX_EXPOSURE,
+	IMG_N
+};
+static const struct {
+	const char *opt;                   /* --opt */
+	double lo, hi;                     /* valid range */
+	int integer;
+	double off;                        /* leaves the tuning alone */
+} g_img[IMG_N] = {
+	[IMG_SHARPNESS]          = { "sharpness",            -1,    6, 1, -1 },
+	[IMG_MAX_EXPOSURE]       = { "max-exposure",          0, 1000, 0,  0 },
+};
+#define OPT_IMG 0x100                  /* getopt value of g_img[k]: OPT_IMG + k */
+
+enum { SENSOR_IMX219, SENSOR_IMX519, NSENSORS };
+static const struct { const char *name; int width; } g_sensors[NSENSORS] = {
+	[SENSOR_IMX219] = { "imx219", 3280 },
+	[SENSOR_IMX519] = { "imx519", 4656 },
+};
+#define TAG_PIXEL_ARRAY_SIZE 0x000f0006u   /* int32 width, height */
+
+/* Where a setting in force came from. */
+enum { FROM_SENSOR, FROM_COMMON };
+static const char *const g_from[] = { "own", "common" };
+
+/* Parse s as setting k: 0 and *v, or -1 if it is not a number in range. */
+static int img_parse(int k, const char *s, double *v)
+{
+	char *end;
+	double x = strtod(s, &end);
+	if (end == s || *end || !(x >= g_img[k].lo && x <= g_img[k].hi) ||
+	    (g_img[k].integer && x != (double)(long)x))
+		return -1;
+	*v = x;
+	return 0;
+}
+
+/* Setting k for sensor s (-1: not recognised): the value as given, or NULL
+ * for off; *from says where it came from. val[0] is the common set and
+ * val[1 + i] that of g_sensors[i]. */
+static const char *img_pick(const char *(*val)[IMG_N], int s, int k, int *from)
+{
+	if (s >= 0 && val[1 + s][k]) { *from = FROM_SENSOR; return val[1 + s][k]; }
+	if (val[0][k])               { *from = FROM_COMMON; return val[0][k]; }
+	return NULL;
+}
+
 static void usage(const char *argv0)
 {
 	fprintf(stderr,
@@ -244,6 +316,15 @@ static void usage(const char *argv0)
 "                       but is what desktop camera apps expect from a webcam\n"
 "  --antibanding MODE   50, 60 or auto: mains frequency AE keeps exposures\n"
 "                       in step with. default auto\n"
+"  --sensor NAME        imx219 or imx519: the image options after it are for\n"
+"                       that sensor only, over those before it\n"
+"\n"
+"Image options, each also per sensor (see --sensor):\n"
+"  --sharpness N        ISP sharpening 0..6; -1 is the tuning's own\n"
+"  --max-exposure MS    prefer exposure time over gain, up to MS milliseconds\n"
+"                       (less noise, more motion blur). Needs --antibanding\n"
+"                       50 or 60 to keep exposures in step with the lights.\n"
+"                       0 leaves exposure to AE\n"
 "\n"
 "Holds the HAL3 camera open for as long as it runs; native clients such as\n"
 "camx-capture cannot use that camera meanwhile. Stops cleanly on SIGTERM.\n",
@@ -258,18 +339,27 @@ int main(int argc, char **argv)
 	const char *sink_path = NULL;
 	int cam_index = 0, W = 1280, H = 960;
 	int antibanding = AE_ANTIBANDING_AUTO;
+	/* image options as given: [0] every sensor, [1 + i] g_sensors[i] */
+	const char *img_val[1 + NSENSORS][IMG_N] = { { 0 } };
+	int img_to = 0;                    /* the set the next one goes to */
 
-	static struct option opts[] = {
+	static const struct option base_opts[] = {
 		{ "v4l2-output", required_argument, 0, 'o' },
 		{ "camera",      required_argument, 0, 'c' },
 		{ "size",        required_argument, 0, 's' },
 		{ "format",      required_argument, 0, 'f' },
 		{ "antibanding", required_argument, 0, 'a' },
+		{ "sensor",      required_argument, 0, 'N' },
 		{ "help",        no_argument,       0, 'h' },
-		{ 0, 0, 0, 0 }
 	};
+	enum { NBASE = sizeof(base_opts) / sizeof(base_opts[0]) };
+	struct option opts[NBASE + IMG_N + 1];
+	memcpy(opts, base_opts, sizeof(base_opts));
+	for (int k = 0; k < IMG_N; k++)
+		opts[NBASE + k] = (struct option){ g_img[k].opt, required_argument, 0, OPT_IMG + k };
+	opts[NBASE + IMG_N] = (struct option){ 0, 0, 0, 0 };
 	int c;
-	while ((c = getopt_long(argc, argv, "o:c:s:f:a:h", opts, NULL)) != -1) {
+	while ((c = getopt_long(argc, argv, "o:c:s:f:a:N:h", opts, NULL)) != -1) {
 		switch (c) {
 		case 'o': sink_path = optarg; break;
 		case 'c':
@@ -299,11 +389,34 @@ int main(int argc, char **argv)
 			else if (!strcmp(optarg, "auto")) antibanding = AE_ANTIBANDING_AUTO;
 			else { fprintf(stderr, "bad --antibanding, want 50, 60 or auto\n"); return 2; }
 			break;
+		case 'N': {
+			int i = 0;
+			while (i < NSENSORS && strcmp(optarg, g_sensors[i].name))
+				i++;
+			if (i == NSENSORS) { fprintf(stderr, "bad --sensor, want imx219 or imx519\n"); return 2; }
+			img_to = 1 + i;
+			break;
+		}
 		case 'h': usage(argv[0]); return 0;
-		default:  usage(argv[0]); return 2;
+		default:
+			if (c >= OPT_IMG && c < OPT_IMG + IMG_N) {
+				img_val[img_to][c - OPT_IMG] = optarg;
+				break;
+			}
+			usage(argv[0]);
+			return 2;
 		}
 	}
 	if (!sink_path) { usage(argv[0]); return 2; }
+	/* The common set applies whatever the sensor: check it now. */
+	for (int k = 0; k < IMG_N; k++) {
+		double v;
+		if (img_val[0][k] && img_parse(k, img_val[0][k], &v) != 0) {
+			fprintf(stderr, "bad --%s '%s', want %g..%g\n",
+			        g_img[k].opt, img_val[0][k], g_img[k].lo, g_img[k].hi);
+			return 2;
+		}
+	}
 
 	/*
 	 * Install handlers before anything is acquired. SA_RESTART is left off
@@ -349,6 +462,59 @@ int main(int argc, char **argv)
 	}
 	printf("cameras: %d, using %d\n", ncam, cam_index);
 
+	/* Which sensor this is decides the image settings. */
+	int si = -1;
+	double px = 0;
+	struct camera_info info;
+	if (mod->get_camera_info(cam_index, &info) == 0 && info.static_camera_characteristics)
+		meta_get(info.static_camera_characteristics, TAG_PIXEL_ARRAY_SIZE, &px);
+	for (int i = 0; i < NSENSORS; i++)
+		if ((int)px == g_sensors[i].width)
+			si = i;
+	const char *sensor = si >= 0 ? g_sensors[si].name : "unknown";
+
+	/* The settings in force, see "image settings" above; off is the tuning's own. */
+	double img[IMG_N];
+	const char *img_s[IMG_N];          /* as given, NULL when off */
+	int img_from[IMG_N] = { 0 };
+	for (int k = 0; k < IMG_N; k++) {
+		img[k] = g_img[k].off;
+		img_s[k] = img_pick(img_val, si, k, &img_from[k]);
+		if (!img_s[k])
+			continue;
+		if (img_parse(k, img_s[k], &img[k]) != 0) {
+			fprintf(stderr, "bad --%s '%s' for %s, want %g..%g\n",
+			        g_img[k].opt, img_s[k], sensor, g_img[k].lo, g_img[k].hi);
+			rc_exit = 2;
+			goto out;
+		}
+		/* Steps of whole mains periods need the mains frequency: with
+		 * --antibanding auto the exposure stays AE's. */
+		if (k == IMG_MAX_EXPOSURE && img[k] > 0 && antibanding == AE_ANTIBANDING_AUTO) {
+			printf("%s: --max-exposure %s (%s) not used: needs --antibanding 50 or 60\n",
+			       sensor, img_s[k], g_from[img_from[k]]);
+			img[k] = g_img[k].off;
+			img_s[k] = NULL;
+		}
+	}
+	/* Another sensor's set does not apply here: a mistake in it is only reported. */
+	for (int i = 0; i < NSENSORS; i++) {
+		for (int k = 0; i != si && k < IMG_N; k++) {
+			double v;
+			if (img_val[1 + i][k] && img_parse(k, img_val[1 + i][k], &v) != 0)
+				fprintf(stderr, "note: bad --%s '%s' for %s, unused: this is %s\n",
+				        g_img[k].opt, img_val[1 + i][k], g_sensors[i].name, sensor);
+		}
+	}
+	char used[512] = "";
+	size_t un = 0;
+	for (int k = 0; k < IMG_N; k++)
+		if (img_s[k] && un < sizeof(used))
+			un += snprintf(used + un, sizeof(used) - un, " %s %.12s (%s)",
+			               g_img[k].opt, img_s[k], g_from[img_from[k]]);
+	printf("sensor: %s (pixel array %.0f wide), image settings:%s\n",
+	       sensor, px, un ? used : " the tuning's own");
+
 	char cam_id[16];
 	snprintf(cam_id, sizeof(cam_id), "%d", cam_index);
 
@@ -358,8 +524,8 @@ int main(int argc, char **argv)
 	cam = (struct camera3_device *)dev;
 
 	static struct camera3_callback_ops cbs = { on_result, on_notify, NULL, NULL };
-	if (getenv("TACHYON_AF_DEBUG"))
-		g_result_meta_hook = trace_af;
+	g_af_debug = getenv("TACHYON_AF_DEBUG") != NULL;
+	g_result_meta_hook = result_hook;
 	rc = cam->ops->initialize(dev, &cbs);
 	if (rc) { fprintf(stderr, "initialize rc=%d\n", rc); goto out; }
 
@@ -434,6 +600,12 @@ int main(int argc, char **argv)
 	if (!settings) { perror("malloc settings"); goto out; }
 	memcpy(settings, ro, rom->size);
 	meta_set(settings, TAG_AE_ANTIBANDING, antibanding);
+	if (img[IMG_SHARPNESS] >= 0)
+		meta_set(settings, TAG_SHARPNESS_STRENGTH, img[IMG_SHARPNESS]);
+	if (img[IMG_MAX_EXPOSURE] > 0)       /* only with 50 or 60, see above */
+		expo_init(settings, img[IMG_MAX_EXPOSURE],     /* says why if it cannot */
+		          antibanding == AE_ANTIBANDING_50HZ ? 10.0 : 1000.0 / 120,
+		          1000.0 / 30 /* CamX's default rate; not pinned here */);
 
 	uint32_t next_frame = 0;
 	for (int k = 0; k < NBUF; k++) {
@@ -579,8 +751,16 @@ int main(int argc, char **argv)
 			struct timespec t1;
 			clock_gettime(CLOCK_MONOTONIC, &t1);
 			double el = (t1.tv_sec - t0.tv_sec) + (t1.tv_nsec - t0.tv_nsec) / 1e9;
-			printf("%lu pushed, %lu dropped, %.1f fps\n",
-			       pushed, dropped, el > 0 ? pushed / el : 0.0);
+			/* One line: journald rate-limits the bridge and drops the
+			 * start-up lines first. */
+			char extra[160] = "";
+			int x = 0;
+			struct result_info res = result_get();
+			if (g_expo.enabled && res.have)
+				x += snprintf(extra + x, sizeof(extra) - x, ", exposure %.1f ms ISO %.0f",
+				              g_expo.cur_ms, res.iso);
+			printf("%lu pushed, %lu dropped, %.1f fps%s\n",
+			       pushed, dropped, el > 0 ? pushed / el : 0.0, extra);
 		}
 
 		/*
@@ -599,6 +779,7 @@ int main(int argc, char **argv)
 				if (idle) {
 					idle = 0;
 					meta_set(settings, TAG_AF_MODE, AF_MODE_CONTINUOUS);
+					expo_resume(next_frame);
 					printf("consumer attached, full rate, AF resumed\n");
 					fflush(stdout);
 				}
@@ -624,6 +805,15 @@ int main(int argc, char **argv)
 			nanosleep(&nap, NULL);
 			if (g_stop) break;
 		}
+
+		/*
+		 * Idle frames steer nothing: nobody sees them, and at the idle
+		 * rate the gain does not follow the exposure (the loop hunted
+		 * 20 <-> 30 ms every 4 s). When a consumer attaches, steering
+		 * waits for frames requested at full rate (expo_resume()).
+		 */
+		if (!idle)
+			expo_step(settings, next_frame);
 
 		/* Hand the buffer back so the pipeline never runs dry. */
 		struct camera3_capture_request req;

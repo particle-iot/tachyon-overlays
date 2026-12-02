@@ -20,13 +20,11 @@
 #define TAG_AE_TARGET_FPS_RANGE 0x00010005u
 
 /* CAMX_EXPO=1: what AE chose, every 30th result */
-#define TAG_SENSOR_EXPOSURE_TIME  0x000e0000u   /* int64 ns */
-#define TAG_SENSOR_FRAME_DURATION 0x000e0001u   /* int64 ns */
-#define TAG_SENSOR_SENSITIVITY    0x000e0002u   /* int32 ISO */
 static int g_print_expo;
 static void trace_expo(uint32_t frame, const void *meta)
 {
 	double exp_ns, dur_ns, iso;
+	result_record(frame, meta);
 	if (!g_print_expo || frame % 30 || meta_get(meta, TAG_SENSOR_EXPOSURE_TIME, &exp_ns) != 0)
 		return;
 	if (meta_get(meta, TAG_SENSOR_SENSITIVITY, &iso) != 0) iso = -1;
@@ -47,6 +45,26 @@ static int set_fps_range(void *blob, int fps)
 		return 0;
 	}
 	return -1;
+}
+
+/* An image control from the environment, checked as the bridge option it
+ * mirrors (range, and whole numbers for integer tags): 1 and *v if set and
+ * valid, else 0 - a bad value is reported and left out, as the request
+ * template's own then applies. */
+static int env_num(const char *name, double lo, double hi, int integer, double *v)
+{
+	const char *s = getenv(name);
+	if (!s)
+		return 0;
+	char *end;
+	double x = strtod(s, &end);
+	if (end == s || *end || !(x >= lo && x <= hi) || (integer && x != (double)(long)x)) {
+		fprintf(stderr, "%s=%s ignored, want %s%g..%g\n", name, s,
+		        integer ? "an integer " : "", lo, hi);
+		return 0;
+	}
+	*v = x;
+	return 1;
 }
 
 int main(int argc, char **argv)
@@ -199,9 +217,44 @@ int main(int argc, char **argv)
 	memcpy(settings, ro_settings, rom->size);
 	if (want_fps > 0)
 		set_fps_range(settings, want_fps);
+	/*
+	 * Same image controls as camx-v4l2-bridge:
+	 *   CAMX_MAINS=50|60     mains frequency (anti-banding); unset leaves the
+	 *                        template's, auto
+	 *   CAMX_SHARPNESS=0..6  ISP sharpening
+	 *   CAMX_MAXEXP_MS=N     prefer exposure over gain up to N ms; needs
+	 *                        CAMX_MAINS, as the bridge needs --antibanding
+	 */
+	{
+		const char *mains = getenv("CAMX_MAINS");
+		int hz = mains ? atoi(mains) : 0;
+		if (hz == 50 || hz == 60)
+			meta_set(settings, 0x00010000u /* AE_ANTIBANDING_MODE */, hz == 60 ? 2 : 1);
+		else if (mains)
+			fprintf(stderr, "CAMX_MAINS=%s ignored, want 50 or 60\n", mains);
+		double sh = -1, mx = 0;
+		if (env_num("CAMX_SHARPNESS", 0, 6, 1, &sh))
+			meta_set(settings, TAG_SHARPNESS_STRENGTH, sh);
+		if (env_num("CAMX_MAXEXP_MS", 0, 1000, 0, &mx) && mx > 0) {
+			if (hz != 50 && hz != 60)
+				fprintf(stderr, "CAMX_MAXEXP_MS ignored: needs CAMX_MAINS=50 or 60\n");
+			else                     /* says why if it cannot */
+				expo_init(settings, mx, hz == 60 ? 1000.0 / 120 : 10.0,
+				          1000.0 / (want_fps > 0 ? want_fps : 30));
+		}
+	}
 	meta_dump_n(settings, 6);
 	for (int a = 4; a < argc; a++) {
 		unsigned int tag; double v; char tc;
+		/* With CAMX_MAXEXP_MS the exposure loop owns these two tags: an
+		 * override would leave it steering from an exposure the request no
+		 * longer carries. Refused rather than fatal - the camera is open. */
+		if (g_expo.enabled && sscanf(argv[a], "%x", &tag) == 1 &&
+		    (tag == TAG_ISO_EXP_PRIORITY_VALUE || tag == TAG_ISO_EXP_PRIORITY_SELECT)) {
+			fprintf(stderr, "override '%s' refused: CAMX_MAXEXP_MS controls the exposure\n",
+			        argv[a]);
+			continue;
+		}
 		if (sscanf(argv[a], "%x:%c=%lf", &tag, &tc, &v) == 3) {
 			/* typed: patched if present, else appended (vendor tags) */
 			const char *types = "bifld", *t = strchr(types, tc);
@@ -342,6 +395,7 @@ int main(int argc, char **argv)
 		}
 
 		/* hand the buffer straight back so the pipeline never runs dry */
+		expo_step(settings, next_frame);
 		struct camera3_capture_request req;
 		memset(&req, 0, sizeof(req));
 		req.frame_number = next_frame++;
