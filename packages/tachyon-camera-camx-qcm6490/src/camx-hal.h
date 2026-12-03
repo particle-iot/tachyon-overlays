@@ -579,6 +579,38 @@ __attribute__((unused)) static int meta_add(void *blob, uint32_t tag, int type, 
 	return 0;
 }
 
+/* Set a float array tag, e.g. manual white-balance gains (R, G, B): patched
+ * in place if the request carries it as float[n], appended if it does not
+ * carry it at all - never a second entry, which readers would not see. Any
+ * other entry under the tag is refused. */
+__attribute__((unused)) static int meta_put_floats(void *blob, uint32_t tag, const float *v, int n)
+{
+	struct cam_meta *m = blob;
+	struct cam_meta_entry *e = meta_entries(blob);
+	const char *how = "meta_add";
+	if (n <= 0)
+		return -1;
+	uint32_t i = 0;
+	while (i < m->entry_count && e[i].tag != tag)
+		i++;
+	if (i < m->entry_count) {
+		if (e[i].type != 2 || e[i].count != (uint32_t)n) {
+			fprintf(stderr, "  meta_put tag=0x%08x: request has it as %s x%u, not float x%d\n",
+			        tag, meta_type_name(e[i].type), e[i].count, n);
+			return -1;
+		}
+		memcpy(meta_payload(blob, &e[i]), v, (size_t)n * sizeof(float));
+		how = "meta_set";
+	} else if (meta_append(blob, tag, 2, v, (uint32_t)n) != 0) {
+		return -1;
+	}
+	printf("  %s tag=0x%08x (float[%d]) =", how, tag, n);
+	for (int k = 0; k < n; k++) printf(" %g", v[k]);
+	printf("\n");
+	return 0;
+}
+
+
 /*
  * ---- per-result readout ----
  * CamX delivers each result's metadata in partial callbacks on its own
@@ -947,5 +979,40 @@ __attribute__((unused)) static void tone_resume(uint32_t next_frame)
 	g_tone.next_ok = next_frame + EXPO_RESETTLE_FRAMES;
 }
 
+
+/*
+ * ---- AWB readout ----
+ * What AWB decided: gains and colour temperature. Read-only; it tells a
+ * tuning cast (AWB lands on the wrong gains) from a scene that is that colour.
+ */
+#define TAG_AWB_OUT_RGAIN 0x8014000bu   /* float */
+#define TAG_AWB_OUT_GGAIN 0x8014000cu   /* float */
+#define TAG_AWB_OUT_BGAIN 0x8014000du   /* float */
+#define TAG_AWB_OUT_CCT   0x8014000eu   /* int32 kelvin */
+
+static struct awb_info {
+	int      have;
+	uint32_t frame;                 /* the result these came from */
+	double   r, b, cct;             /* R and B gains relative to G */
+} g_awb;
+
+static void awb_record(uint32_t frame, const void *meta)
+{
+	double r, g, b, cct;
+	if (meta_get(meta, TAG_AWB_OUT_RGAIN, &r) || meta_get(meta, TAG_AWB_OUT_GGAIN, &g) ||
+	    meta_get(meta, TAG_AWB_OUT_BGAIN, &b) || meta_get(meta, TAG_AWB_OUT_CCT, &cct) || g <= 0)
+		return;
+	pthread_mutex_lock(&g_result_lock);
+	g_awb = (struct awb_info){ 1, frame, r / g, b / g, cct };
+	pthread_mutex_unlock(&g_result_lock);
+}
+
+__attribute__((unused)) static struct awb_info awb_get(void)
+{
+	pthread_mutex_lock(&g_result_lock);
+	struct awb_info a = g_awb;
+	pthread_mutex_unlock(&g_result_lock);
+	return a;
+}
 
 #endif /* CAMX_HAL_H */

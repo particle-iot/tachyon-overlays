@@ -12,6 +12,7 @@
  * Build:
  *   aarch64-linux-gnu-gcc -O2 -o camx-capture camx-capture.c -ldl -lpthread
  */
+#include <math.h>
 #include "camx-hal.h"
 
 
@@ -25,12 +26,21 @@ static void trace_expo(uint32_t frame, const void *meta)
 {
 	double exp_ns, dur_ns, iso;
 	result_record(frame, meta);
+	awb_record(frame, meta);
 	if (!g_print_expo || frame % 30 || meta_get(meta, TAG_SENSOR_EXPOSURE_TIME, &exp_ns) != 0)
 		return;
 	if (meta_get(meta, TAG_SENSOR_SENSITIVITY, &iso) != 0) iso = -1;
 	if (meta_get(meta, TAG_SENSOR_FRAME_DURATION, &dur_ns) != 0) dur_ns = 0;
-	printf("expo frame %u: exposure %.2f ms, ISO %.0f, frame %.1f ms\n",
+	printf("expo frame %u: exposure %.2f ms, ISO %.0f, frame %.1f ms",
 	       frame, exp_ns / 1e6, iso, dur_ns / 1e6);
+	/* AWB can arrive in another partial result: one from an earlier frame is
+	 * labelled with that frame rather than passed off as this one's */
+	struct awb_info a = awb_get();
+	if (a.have && a.frame == frame)
+		printf(", AWB %.0fK R %.3f B %.3f", a.cct, a.r, a.b);
+	else if (a.have)
+		printf(", AWB (frame %u) %.0fK R %.3f B %.3f", a.frame, a.cct, a.r, a.b);
+	printf("\n");
 	fflush(stdout);
 }
 static int set_fps_range(void *blob, int fps)
@@ -65,6 +75,28 @@ static int env_num(const char *name, double lo, double hi, int integer, double *
 	}
 	*v = x;
 	return 1;
+}
+
+/* The items of a <hextag>:F=a,b,c override: up to max finite numbers, comma
+ * separated, nothing else. Returns how many, or -1 if any item is not one -
+ * strtof would read "abc" or an empty item as 0, which as a white-balance
+ * gain switches a channel off. */
+#define TAG_MWB_GAINS 0x80280002u       /* manualWB.gains: float R, G, B */
+static int parse_floats(const char *s, float *v, int max)
+{
+	for (int n = 0; n < max; ) {
+		char *end;
+		float x = strtof(s, &end);
+		if (end == s || !isfinite(x))
+			return -1;
+		v[n++] = x;
+		if (*end == '\0')
+			return n;
+		if (*end != ',')
+			return -1;
+		s = end + 1;
+	}
+	return -1;                          /* more than max */
 }
 
 int main(int argc, char **argv)
@@ -266,27 +298,58 @@ int main(int argc, char **argv)
 	}
 	meta_dump_n(settings, 6);
 	for (int a = 4; a < argc; a++) {
-		unsigned int tag; double v; char tc;
+		/* The tag is read once, here, and every check and form below uses
+		 * that: hex digits, 32 bits at most, the rest of the argument right
+		 * after them. "80280002junk:F=..." and "180280002:f=0" are therefore
+		 * not 0x80280002, as a second, looser read of the text made them. */
+		char *te;
+		unsigned long tl = strtoul(argv[a], &te, 16);
+		if (te == argv[a] || tl > 0xffffffffUL) {
+			fprintf(stderr, "bad override '%s', want a 32-bit hex tag first\n", argv[a]);
+			continue;
+		}
+		unsigned int tag = (unsigned int)tl;
 		/* With CAMX_MAXEXP_MS the exposure loop owns these two tags: an
 		 * override would leave it steering from an exposure the request no
 		 * longer carries. Refused rather than fatal - the camera is open. */
-		if (g_expo.enabled && sscanf(argv[a], "%x", &tag) == 1 &&
+		if (g_expo.enabled &&
 		    (tag == TAG_ISO_EXP_PRIORITY_VALUE || tag == TAG_ISO_EXP_PRIORITY_SELECT)) {
 			fprintf(stderr, "override '%s' refused: CAMX_MAXEXP_MS controls the exposure\n",
 			        argv[a]);
 			continue;
 		}
-		if (sscanf(argv[a], "%x:%c=%lf", &tag, &tc, &v) == 3) {
+		float fv[8];
+		double v;
+		char tc;
+		int used = -1;                  /* %n: a value must end the argument */
+		if (!strncmp(te, ":F=", 3)) {
+			/* <hextag>:F=a,b,c sets a float array (manual WB gains): patched
+			 * if present, else appended, never duplicated */
+			int nf = parse_floats(te + 3, fv, 8);
+			int mwb = tag == TAG_MWB_GAINS;
+			if (nf < 0 || (mwb && !(nf == 3 && fv[0] > 0 && fv[1] > 0 && fv[2] > 0)))
+				fprintf(stderr, "bad override '%s', want <hextag>:F=a,b,... with up to 8 "
+				        "finite numbers%s\n", argv[a],
+				        mwb ? "; manual WB gains are exactly three, all above 0" : "");
+			else
+				meta_put_floats(settings, tag, fv, nf);
+		} else if (tag == TAG_MWB_GAINS) {
+			/* Any other form would set the R gain alone (a scalar patches
+			 * value[0]) or create a float[1] the triplet then cannot replace. */
+			fprintf(stderr, "bad override '%s': manual WB gains take only "
+			        "%08x:F=r,g,b\n", argv[a], TAG_MWB_GAINS);
+		} else if (sscanf(te, ":%c=%lf%n", &tc, &v, &used) == 2 && !te[used] && isfinite(v)) {
 			/* typed: patched if present, else appended (vendor tags) */
 			const char *types = "bifld", *t = strchr(types, tc);
 			if (!t)
 				fprintf(stderr, "bad override '%s': type must be b, i, f, l or d\n", argv[a]);
 			else if (meta_set(settings, tag, v) != 0)
 				meta_add(settings, tag, (int)(t - types), v);
-		} else if (sscanf(argv[a], "%x=%lf", &tag, &v) == 2)
+		} else if (sscanf(te, "=%lf%n", &v, &used) == 1 && !te[used] && isfinite(v))
 			meta_set(settings, tag, v);
 		else
-			fprintf(stderr, "bad override '%s', want <hextag>[:<type>]=<value>\n", argv[a]);
+			fprintf(stderr, "bad override '%s', want <hextag>[:<type>]=<value> "
+			        "or <hextag>:F=a,b,...\n", argv[a]);
 	}
 
 	uint32_t next_frame = 0;

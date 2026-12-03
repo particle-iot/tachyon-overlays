@@ -126,6 +126,7 @@ static void result_hook(uint32_t frame, const void *meta)
 	if (g_af_debug)
 		trace_af(frame, meta);
 	result_record(frame, meta);
+	awb_record(frame, meta);
 }
 
 /*
@@ -805,6 +806,10 @@ int main(int argc, char **argv)
 			if (g_tone.enabled)
 				x += snprintf(extra + x, sizeof(extra) - x, ", sharpness %.0f LTM %.0f",
 				              g_tone.sharp_cur, g_tone.ltm_cur);
+			struct awb_info awb = awb_get();
+			if (awb.have)
+				x += snprintf(extra + x, sizeof(extra) - x, ", AWB %.0fK R %.2f B %.2f",
+				              awb.cct, awb.r, awb.b);
 			printf("%lu pushed, %lu dropped, %.1f fps%s\n",
 			       pushed, dropped, el > 0 ? pushed / el : 0.0, extra);
 		}
