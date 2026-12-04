@@ -249,9 +249,9 @@ static int v4l2_open_sink(const char *path, int w, int h, size_t frame_sz)
  *
  * One set for every sensor, plus after --sensor NAME a set for that sensor
  * alone. A setting comes from the set of the sensor the bridge opens if given
- * there, else from the common set, else it is off: the tuning's own. CamX
- * reports no sensor name, so the width of the pixel array tells the sensors
- * apart.
+ * there, else from the common set, else from that sensor's default, else it
+ * is off: the tuning's own. CamX reports no sensor name, so the width of the
+ * pixel array tells the sensors apart.
  *
  * Values are checked when they come into use: the common set before anything
  * is opened, a sensor's set once it is the one fitted. A bad value for the
@@ -286,9 +286,23 @@ static const struct { const char *name; int width; } g_sensors[NSENSORS] = {
 };
 #define TAG_PIXEL_ARRAY_SIZE 0x000f0006u   /* int32 width, height */
 
+/*
+ * Each sensor's defaults; NULL keeps the tuning's own. Without them the
+ * IMX219 comes out soft, grey and flat. Its exposure cap needs the mains
+ * frequency, so with --antibanding auto it is left off. usage() prints
+ * this table.
+ */
+static const char *const g_sensor_defaults[NSENSORS][IMG_N] = {
+	[SENSOR_IMX219] = {
+		[IMG_SHARPNESS] = "6", [IMG_MAX_EXPOSURE] = "30",
+		[IMG_SATURATION] = "6", [IMG_CONTRAST] = "6", [IMG_LTM] = "30",
+		[IMG_LOWLIGHT_SHARPNESS] = "2", [IMG_LOWLIGHT_LTM] = "0",
+	},
+};
+
 /* Where a setting in force came from. */
-enum { FROM_SENSOR, FROM_COMMON };
-static const char *const g_from[] = { "own", "common" };
+enum { FROM_SENSOR, FROM_COMMON, FROM_DEFAULT };
+static const char *const g_from[] = { "own", "common", "default" };
 
 /* Parse s as setting k: 0 and *v, or -1 if it is not a number in range. */
 static int img_parse(int k, const char *s, double *v)
@@ -309,6 +323,10 @@ static const char *img_pick(const char *(*val)[IMG_N], int s, int k, int *from)
 {
 	if (s >= 0 && val[1 + s][k]) { *from = FROM_SENSOR; return val[1 + s][k]; }
 	if (val[0][k])               { *from = FROM_COMMON; return val[0][k]; }
+	if (s >= 0 && g_sensor_defaults[s][k]) {
+		*from = FROM_DEFAULT;
+		return g_sensor_defaults[s][k];
+	}
 	return NULL;
 }
 
@@ -354,9 +372,32 @@ static void usage(const char *argv0)
 "  --lowlight-ltm N     the same for --ltm-contrast; no ramp while unset or\n"
 "                       equal to --ltm-contrast (-1 is a value like any other)\n"
 "\n"
-"Holds the HAL3 camera open for as long as it runs; native clients such as\n"
-"camx-capture cannot use that camera meanwhile. Stops cleanly on SIGTERM.\n",
+"Unset, an image option takes the sensor's default, else the tuning's own:\n",
 		argv0);
+	for (int i = 0; i < NSENSORS; i++) {
+		int col = fprintf(stderr, "  %-7s", g_sensors[i].name), n = 0;
+		for (int k = 0; k < IMG_N; k++) {
+			const char *d = g_sensor_defaults[i][k];
+			if (!d)
+				continue;
+			int len = (int)(strlen(g_img[k].opt) + 1 + strlen(d));
+			if (n && col + 2 + len > 78) {
+				fprintf(stderr, ",\n%9s", "");
+				col = 9;
+			} else if (n) {
+				col += fprintf(stderr, ", ");
+			}
+			col += fprintf(stderr, "%s %s", g_img[k].opt, d);
+			n++;
+		}
+		fprintf(stderr, "%s\n", n ? "" : "the tuning's own");
+	}
+	fprintf(stderr,
+"The max-exposure default needs --antibanding 50 or 60. Under auto the imx219\n"
+"runs short exposures at high gain (noisier, softer). Set the mains frequency.\n"
+"\n"
+"Holds the HAL3 camera open for as long as it runs; native clients such as\n"
+"camx-capture cannot use that camera meanwhile. Stops cleanly on SIGTERM.\n");
 }
 
 int main(int argc, char **argv)
@@ -526,10 +567,12 @@ int main(int argc, char **argv)
 		}
 	}
 	/* Sharpness -1 hands sharpening back to the tuning, and its low-light
-	 * ramp with it: the ramp has no number to start from. */
+	 * ramp with it: the ramp has no number to start from. A default is
+	 * dropped quietly; only a value someone set gets a note. */
 	if (img[IMG_LOWLIGHT_SHARPNESS] >= 0 && img[IMG_SHARPNESS] < 0) {
-		fprintf(stderr, "--lowlight-sharpness %s ignored: sharpness is the tuning's own\n",
-		        img_s[IMG_LOWLIGHT_SHARPNESS]);
+		if (img_from[IMG_LOWLIGHT_SHARPNESS] != FROM_DEFAULT)
+			fprintf(stderr, "--lowlight-sharpness %s ignored: sharpness is the tuning's own\n",
+			        img_s[IMG_LOWLIGHT_SHARPNESS]);
 		img[IMG_LOWLIGHT_SHARPNESS] = -1;
 		img_s[IMG_LOWLIGHT_SHARPNESS] = NULL;
 	}

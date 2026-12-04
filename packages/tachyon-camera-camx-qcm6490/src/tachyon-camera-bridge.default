@@ -46,7 +46,8 @@ FORMAT=yuyv
 
 # Mains frequency of the room lighting: auto, 50 or 60. AE keeps exposures to
 # whole light periods so lights do not band; auto detects which. Force 50 or 60
-# only if banding shows under artificial light.
+# only if banding shows under artificial light - or on an IMX219, whose
+# exposure cap needs it (see Defaults below).
 ANTIBANDING=auto
 
 # Image settings, all optional. KEY applies to every sensor; IMX219_KEY or
@@ -83,6 +84,14 @@ ANTIBANDING=auto
 # ignored: there is no number to ramp from.
 #LOWLIGHT_SHARPNESS=-1
 #LOWLIGHT_LTM_CONTRAST=
+
+# Defaults for keys left unset. IMX519: the tuning's own. IMX219:
+#   SHARPNESS 6, SATURATION 6, CONTRAST 6, LTM_CONTRAST 30,
+#   LOWLIGHT_SHARPNESS 2, LOWLIGHT_LTM_CONTRAST 0,
+#   MAX_EXPOSURE_MS 30 with ANTIBANDING 50 or 60; under auto the IMX219 runs
+#   short exposures at high gain, noisier and softer.
+# IMX219_SHARPNESS=-1 drops only the sharpening ramp: LTM still ramps 30 -> 0
+# unless IMX219_LOWLIGHT_LTM_CONTRAST is set to its LTM_CONTRAST.
 
 # Maximum time graphical boot may wait for CamX to produce its first real
 # capture frame. This closes the WirePlumber discovery race, but it must remain
