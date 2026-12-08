@@ -1,12 +1,12 @@
 #!/bin/sh
 # Mount the non-HLOS firmware partition before switch_root.
 #
-# core_nhlos_a carries the Qualcomm BP firmware blobs (wlan / gpu / modem) that
-# the symlinks under /lib/firmware/updates point at. Their consumers are kernel
-# modules autoloaded by udev early in the rootfs stage - ath11k_pci for instance
-# requests its board file roughly 300ms before systemd gets around to the
-# /vendor entry in fstab - so at that moment the symlinks are still dangling and
-# the firmware loader reports the files as missing.
+# core_nhlos_<slot> carries the Qualcomm BP firmware blobs (wlan / gpu / modem)
+# that the symlinks under /lib/firmware/updates point at. Their consumers are
+# kernel modules autoloaded by udev early in the rootfs stage - ath11k_pci for
+# instance requests its board file roughly 300ms before systemd gets around to
+# the /vendor entry in fstab - so at that moment the symlinks are still dangling
+# and the firmware loader reports the files as missing.
 #
 # Where a driver has no fallback (ath11k board.bin) this shows up as an outright
 # failure; where linux-firmware happens to ship a same-named file (amss.bin,
@@ -16,18 +16,45 @@
 # Mounting here replaces that race with a fixed ordering: this runs before
 # switch_root, and the mount lives under ${rootmnt} so it carries over. The
 # fstab entry is kept as a fallback and is a no-op once we succeed.
+#
+# Firmware slot: the UFS boot LU the board booted from (bBootLunEn: 1 = slot a,
+# 2 = slot b) is the only A/B selector. XBL and UEFI load the same slot's
+# partitions, so /vendor must use the same slot. It is read once per boot, in
+# the initramfs, because an update running later in this boot rewrites
+# bBootLunEn for the next boot. The result is kept in /run/tachyon-slot for
+# later users; tachyon-slot-root has already written it when the root
+# filesystem is an A/B system partition.
 
 [ "$1" = "prereqs" ] && { echo; exit 0; }
 
 log() { echo "mount-vendor: $*" > /dev/kmsg 2>/dev/null; }
 
+SLOT=$(cat /run/tachyon-slot 2>/dev/null)
+case "$SLOT" in
+    a|b) ;;
+    *)
+        SLOT=a
+        for f in /sys/bus/platform/devices/*.ufs/attributes/boot_lun_enabled; do
+            [ -r "$f" ] || continue
+            case "$(cat "$f" 2>/dev/null)" in
+                0x00000002|0x02|2) SLOT=b ;;
+            esac
+            break
+        done
+        echo "$SLOT" > /run/tachyon-slot 2>/dev/null
+        ;;
+esac
+log "firmware slot $SLOT"
+
+LABEL=core_nhlos_$SLOT
+
 # Prefer the by-partlabel link; fall back to blkid. Never hardcode a device
 # node - the UFS LUN enumeration order is not guaranteed.
-DEV=/dev/disk/by-partlabel/core_nhlos_a
-[ -e "$DEV" ] || DEV="$(blkid -t PARTLABEL=core_nhlos_a -o device 2>/dev/null)"
+DEV=/dev/disk/by-partlabel/$LABEL
+[ -e "$DEV" ] || DEV="$(blkid -t PARTLABEL=$LABEL -o device 2>/dev/null)"
 
 if [ -z "$DEV" ] || [ ! -e "$DEV" ]; then
-    log "core_nhlos_a not found, leaving /vendor to fstab"
+    log "$LABEL not found, leaving /vendor to fstab"
     exit 0
 fi
 

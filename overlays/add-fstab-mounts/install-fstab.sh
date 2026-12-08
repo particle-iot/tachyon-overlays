@@ -14,6 +14,6 @@
 # silently, because the entry carried `nofail`.
 set -euo pipefail
 
-mkdir -p /vendor /boot/dtb_a /persist
+mkdir -p /vendor /boot/dtb_a /persist /userdata
 
 update-initramfs -k all -t -u
