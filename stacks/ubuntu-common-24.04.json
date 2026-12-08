@@ -206,10 +206,6 @@
       },
       {
         "type": "overlay",
-        "name": "add-grub-configuration"
-      },
-      {
-        "type": "overlay",
         "name": "growfs"
       },
       {
@@ -235,6 +231,10 @@
       {
         "type": "overlay",
         "name": "add-msm-blacklist"
+      },
+      {
+        "type": "overlay",
+        "name": "add-uki-boot"
       },
       {
         "type": "overlay",

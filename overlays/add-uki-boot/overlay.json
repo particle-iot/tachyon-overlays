@@ -1,0 +1,11 @@
+{
+  "name": "add-uki-boot",
+  "description": "The UEFI firmware boots a unified kernel image (UKI) from the ESP. The image composer builds it from the kernel and the initramfs of the finished rootfs.",
+  "commands": [
+    // The EFI stub (linuxaa64.efi.stub) that the composer joins with the kernel,
+    // the initramfs and the kernel command line. Nothing on the device uses it.
+    { "type": "chroot-install-package", "package": "systemd-boot-efi" },
+    // Runs after every step that installs or upgrades packages (see the stack).
+    { "type": "chroot-script", "script": "hold-kernel-packages.sh" }
+  ]
+}
