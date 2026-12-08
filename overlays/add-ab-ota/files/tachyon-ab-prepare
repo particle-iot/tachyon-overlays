@@ -1,0 +1,33 @@
+#!/bin/sh
+# Prepare the slot that is not running for an update. Must run before SWUpdate
+# writes anything (SWUpdate streams images before it runs a package's own
+# pre-install script, so this cannot live inside the package):
+#   - refuse while a trial is pending: the "other" slot is then the last
+#     confirmed one and must not be overwritten;
+#   - make the target slot a complete copy of the running firmware, the package
+#     then overwrites what it carries;
+#   - make sure the target EFI partition has a filesystem.
+set -e
+FW="aop apdp xbl_ramdump uefi tz hyp mdtpsecapp mdtp devcfg qupfw uefisecapp imagefv shrm multiimgoem cpucp qweslicstore core_nhlos"
+log() { echo "ab-prepare: $*"; }
+
+boot=0; abctl --get_boot_slot >/dev/null || boot=$?
+case $boot in
+    0) CUR=a; TGT=b ;;
+    1) CUR=b; TGT=a ;;
+    *) log "cannot tell the running slot"; exit 1 ;;
+esac
+
+if [ "$(abctl --getTrailBootEnabled | grep -o '[0-9]*$')" != 0 ]; then
+    log "a trial is pending, confirm it first"; exit 1
+fi
+log "running slot $CUR, installing into slot $TGT"
+for p in $FW; do
+    dd if=/dev/disk/by-partlabel/${p}_$CUR of=/dev/disk/by-partlabel/${p}_$TGT bs=1M iflag=direct oflag=direct conv=fsync status=none
+done
+log "firmware partitions copied from slot $CUR"
+E=/dev/disk/by-partlabel/efi_$TGT
+if ! blkid -s TYPE -o value $E | grep -q vfat; then mkfs.vfat -F 32 -S 4096 $E >/dev/null; log "formatted efi_$TGT"; fi
+M=$(mktemp -d /run/ab-efi.XXXXXX); mount $E $M; mkdir -p $M/EFI/BOOT; umount $M; rmdir $M
+rm -rf /run/ab-update; mkdir -p /run/ab-update
+exit 0

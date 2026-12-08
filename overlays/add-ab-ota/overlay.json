@@ -1,0 +1,28 @@
+{
+  "name": "add-ab-ota",
+  "description": "A/B updates: abctl with the Tachyon backend (slot and trial state in the recoveryinfo partition and the UFS bBootLunEn attribute), SWUpdate, the install wrapper and the boot-time confirm service. Needs the A/B partition layout and boot firmware with slot selection; add-fstab-mounts supplies the slot-aware initramfs scripts.",
+  "commands": [
+    { "type": "chroot-install-package", "package": "swupdate" },
+    // Updates are installed one at a time through tachyon-ab-install; the daemon,
+    // its socket and the progress service that the package enables are not used.
+    { "type": "chroot-cmd", "cmd": "systemctl disable swupdate.service swupdate.socket swupdate-progress.service || true" },
+
+    // abctl is built in the chroot for now (see build-abctl.sh).
+    { "type": "chroot-install-package", "package": "g++" },
+    { "type": "chroot-cmd", "cmd": "mkdir -p /usr/src/tachyon-abctl/src /usr/src/tachyon-abctl/inc" },
+    { "type": "copy-into-chroot", "source": "files/abctl/src/abctl.cpp", "destination": "/usr/src/tachyon-abctl/src/abctl.cpp", "permissions": "644" },
+    { "type": "copy-into-chroot", "source": "files/abctl/src/libabctl.cpp", "destination": "/usr/src/tachyon-abctl/src/libabctl.cpp", "permissions": "644" },
+    { "type": "copy-into-chroot", "source": "files/abctl/src/tachyonabctl.cpp", "destination": "/usr/src/tachyon-abctl/src/tachyonabctl.cpp", "permissions": "644" },
+    { "type": "copy-into-chroot", "source": "files/abctl/inc/libabctl.h", "destination": "/usr/src/tachyon-abctl/inc/libabctl.h", "permissions": "644" },
+    { "type": "copy-into-chroot", "source": "files/abctl/inc/efiabctl.h", "destination": "/usr/src/tachyon-abctl/inc/efiabctl.h", "permissions": "644" },
+    { "type": "copy-into-chroot", "source": "files/abctl/inc/tachyonabctl.h", "destination": "/usr/src/tachyon-abctl/inc/tachyonabctl.h", "permissions": "644" },
+    { "type": "chroot-script", "script": "build-abctl.sh" },
+
+    { "type": "copy-into-chroot", "source": "files/tachyon-ab-install", "destination": "/usr/local/sbin/tachyon-ab-install", "permissions": "755" },
+    { "type": "copy-into-chroot", "source": "files/tachyon-ab-prepare", "destination": "/usr/local/sbin/tachyon-ab-prepare", "permissions": "755" },
+    { "type": "copy-into-chroot", "source": "files/tachyon-ab-confirm", "destination": "/usr/local/sbin/tachyon-ab-confirm", "permissions": "755" },
+    { "type": "copy-into-chroot", "source": "files/tachyon-ab-confirm.service", "destination": "/etc/systemd/system/tachyon-ab-confirm.service", "permissions": "644" },
+    { "type": "chroot-cmd", "cmd": "mkdir -p /etc/systemd/system/multi-user.target.wants /etc/tachyon-ab" },
+    { "type": "chroot-cmd", "cmd": "ln -sfn /etc/systemd/system/tachyon-ab-confirm.service /etc/systemd/system/multi-user.target.wants/tachyon-ab-confirm.service" }
+  ]
+}

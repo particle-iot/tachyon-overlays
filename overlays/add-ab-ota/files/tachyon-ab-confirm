@@ -1,0 +1,44 @@
+#!/bin/sh
+# Confirm the running slot once it is healthy. Runs once per boot.
+#
+# Healthy = the root filesystem and /vendor belong to the slot the board
+# booted from, and the modem, ADSP and CDSP remote processors are running.
+# If a trial for this slot is armed and the check fails, reboot: every boot of
+# an unconfirmed slot costs one attempt, and XBL switches back when they run out.
+# /userdata/tachyon-ab/no-auto-confirm disables this for manual tests.
+
+# Remote processors that have to be there and running: modem, ADSP, CDSP.
+RPROCS="4080000.remoteproc 3000000.remoteproc a300000.remoteproc"
+
+SLOT=$(cat /run/tachyon-slot 2>/dev/null)
+abctl --status
+[ -e /userdata/tachyon-ab/no-auto-confirm ] && { echo "auto confirm disabled by flag file"; exit 0; }
+[ "$(abctl --getTrailBootEnabled | grep -o '[0-9]*$')" = 1 ] || { echo "no trial armed, nothing to do"; exit 0; }
+
+fail() {
+    echo "health: $*"
+    echo "health check failed during a trial, rebooting to use up one attempt"
+    sync
+    systemctl reboot
+    exit 1
+}
+
+rproc_running() {
+    for r in /sys/class/remoteproc/*; do
+        [ "$(cat "$r/name" 2>/dev/null)" = "$1" ] && [ "$(cat "$r/state" 2>/dev/null)" = running ] && return 0
+    done
+    return 1
+}
+
+i=0
+while :; do
+    bad=""
+    for n in $RPROCS; do rproc_running $n || bad="$bad $n"; done
+    [ -z "$bad" ] && break
+    i=$((i + 1)); [ $i -ge 60 ] && fail "not running after 120 s:$bad"
+    sleep 2
+done
+[ "$(readlink -f "$(findmnt -no SOURCE /)")" = "$(readlink -f /dev/disk/by-partlabel/system_$SLOT)" ] || fail "root is not system_$SLOT"
+[ "$(readlink -f "$(findmnt -no SOURCE /vendor)")" = "$(readlink -f /dev/disk/by-partlabel/core_nhlos_$SLOT)" ] || fail "/vendor is not core_nhlos_$SLOT"
+echo "health: ok (slot $SLOT)"
+abctl --confirm

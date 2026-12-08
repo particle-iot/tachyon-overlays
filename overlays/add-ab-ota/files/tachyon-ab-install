@@ -1,0 +1,20 @@
+#!/bin/sh
+# Install a signed .swu into the slot that is not running.
+# Usage: tachyon-ab-install <package.swu> [public cert]
+set -e
+SWU=$1; CERT=${2:-/etc/tachyon-ab/swupdate-cert.pem}
+# One installation at a time: a second one would overwrite the slot the first
+# is filling. The lock is held until SWUpdate and its scripts have exited.
+exec 9>/run/tachyon-ab-install.lock
+flock -n 9 || { echo "tachyon-ab-install: another installation is running"; exit 1; }
+# SWUpdate unpacks its metadata under TMPDIR; keep that on /userdata, off the
+# root filesystem, and do not depend on what the caller has in TMPDIR.
+mountpoint -q /userdata || { echo "tachyon-ab-install: /userdata is not mounted"; exit 1; }
+export TMPDIR=/userdata/tachyon-ab/tmp; mkdir -p $TMPDIR
+boot=0; abctl --get_boot_slot >/dev/null || boot=$?
+case $boot in 0) TGT=b ;; 1) TGT=a ;; *) echo "cannot tell the running slot"; exit 1 ;; esac
+echo "tachyon-ab-install: installing $SWU into slot $TGT"
+# Check the package signature before anything on disk is touched.
+swupdate -c -H tachyon:1.0 -e stable,slot_$TGT -k "$CERT" -i "$SWU" >/dev/null 2>&1 || { echo "tachyon-ab-install: package check failed (signature or format), nothing written"; exit 1; }
+/usr/local/sbin/tachyon-ab-prepare
+exec swupdate -v -H tachyon:1.0 -e stable,slot_$TGT -k "$CERT" -M -m -i "$SWU"

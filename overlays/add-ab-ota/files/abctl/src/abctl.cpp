@@ -8,6 +8,7 @@
 #include <cinttypes>
 
 #include "libabctl.h"
+#include "tachyonabctl.h"
 
 typedef int (*action_func_t)(void *p, void *q);
 
@@ -67,6 +68,12 @@ static void usage()
     printf("         gets the NHLOS state-machine <state> <status> values.\n");
     printf("   --setNhlosStateMachine <state> <status>:\n");
     printf("         sets the NHLOS state-machine <state> <status> values.\n");
+    printf("   --arm <slot> <count>:\n");
+    printf("         Tachyon: arms a trial of <count> boots for <slot> and boots it next, in one step.\n");
+    printf("   --confirm:\n");
+    printf("         Tachyon: confirms the running slot (trial off, count 0).\n");
+    printf("   --status:\n");
+    printf("         Tachyon: prints boot slot, next boot slot and the trial record.\n");
     printf("   --saveEfivars:\n");
     printf("         saves EFI variables.\n");
     printf("\n");
@@ -293,6 +300,21 @@ static int do_saveEfivars(void *p, void *q)
     return ret;
 }
 
+static int do_arm(void *p, void *q)
+{
+    return tachyon_arm(atoi((char *)p), atoi((char *)q));
+}
+
+static int do_confirm(void *p, void *q)
+{
+    return tachyon_confirm();
+}
+
+static int do_status(void *p, void *q)
+{
+    return tachyon_status();
+}
+
 static int print_help(void *p, void *q)
 {
     usage();
@@ -301,6 +323,9 @@ static int print_help(void *p, void *q)
 
 static opt_func_map opt_func_list[] = {
     {"--help",                  strlen("--help"), &print_help, 0},
+    {"--arm",                   strlen("--arm"), &do_arm, 2},
+    {"--confirm",               strlen("--confirm"), &do_confirm, 0},
+    {"--status",                strlen("--status"), &do_status, 0},
     {"--get_boot_slot",         strlen("--get_boot_slot"), &do_get_boot_slot, 0},
     {"--get_active",            strlen("--get_active"), &do_get_active, 0},
     {"--activestatus",          strlen("--activestatus"), &do_get_active_status, 1},
