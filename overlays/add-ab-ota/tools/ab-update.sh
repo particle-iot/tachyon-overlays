@@ -38,9 +38,10 @@ postinst)
     [ -f $T/readback.txt ] || { log "no read-back list in the package, not arming"; exit 1; }
     while read -r name size want; do
         case "$name" in
-            efifile:*)
-                M=$(mktemp -d /run/ab-efi.XXXXXX); mount -o ro /dev/disk/by-partlabel/efi_$TGT $M
-                got=$(sha256sum < "$M${name#efifile:}" | cut -c1-64); umount $M; rmdir $M ;;
+            efifile:*|dtbfile:*)
+                case "$name" in efifile:*) part=efi ;; *) part=dtb ;; esac
+                M=$(mktemp -d /run/ab-efi.XXXXXX); mount -o ro /dev/disk/by-partlabel/${part}_$TGT $M
+                got=$(sha256sum < "$M${name#*:}" | cut -c1-64); umount $M; rmdir $M ;;
             *)
                 got=$(dd if=/dev/disk/by-partlabel/${name}_$TGT bs=1M iflag=direct status=none | head -c "$size" | sha256sum | cut -c1-64) ;;
         esac
