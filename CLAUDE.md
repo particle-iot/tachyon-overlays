@@ -146,7 +146,7 @@ Copies files from the overlay into the chroot filesystem.
 
 - **add-tachyon-firmware-pkg** - Installs Tachyon-specific firmware (protection-domain-mapper, rmtfs)
 - **add-fstab-mounts** - Configures modem partition mounts (/persist, /firmware)
-- **add-grub-configuration** - Sets up bootloader configuration
+- **add-uki-boot** - Installs the systemd EFI stub the image composer builds the UKI from, and holds the kernel packages
 - **add-msm-blacklist** - Blacklists conflicting MSM kernel modules
 - **update-adsp-fw** - Updates ADSP firmware
 

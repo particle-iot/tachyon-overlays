@@ -1,0 +1,42 @@
+#!/bin/sh
+# Prepare the slot that is not running for an update. Must run before SWUpdate
+# writes anything (SWUpdate streams images before it runs a package's own
+# pre-install script, so this cannot live inside the package):
+#   - refuse while a trial is pending: the "other" slot is then the last
+#     confirmed one and must not be overwritten;
+#   - make the target slot a complete copy of the running firmware and read
+#     every copy back, the package then overwrites what it carries. The device
+#     tree partition (dtb) is copied whole, so overlays kept there move along;
+#     the package then replaces only the device tree file in it;
+#   - make sure the target EFI partition has a filesystem.
+set -e
+FW="aop apdp xbl_ramdump uefi tz hyp mdtpsecapp mdtp devcfg qupfw uefisecapp imagefv shrm multiimgoem cpucp qweslicstore core_nhlos dtb"
+log() { echo "ab-prepare: $*"; }
+
+boot=0; abctl --get_boot_slot >/dev/null || boot=$?
+case $boot in
+    0) CUR=a; TGT=b ;;
+    1) CUR=b; TGT=a ;;
+    *) log "cannot tell the running slot"; exit 1 ;;
+esac
+
+if [ "$(abctl --getTrailBootEnabled | grep -o '[0-9]*$')" != 0 ]; then
+    log "a trial is pending, confirm it first"; exit 1
+fi
+log "running slot $CUR, installing into slot $TGT"
+# The running device tree partition is automounted on demand; copy it unmounted
+# when nobody is using it (it comes back on the next access).
+umount /boot/dtb_a 2>/dev/null || true
+for p in $FW; do
+    src=/dev/disk/by-partlabel/${p}_$CUR; dst=/dev/disk/by-partlabel/${p}_$TGT
+    dd if=$src of=$dst bs=1M iflag=direct oflag=direct conv=fsync status=none
+    # Read the copy back past the page cache. A short or failed read ends the
+    # stream early, which cmp reports as a difference.
+    dd if=$dst bs=1M iflag=direct status=none | cmp -s - $src || { log "${p}_$TGT does not match ${p}_$CUR after the copy"; exit 1; }
+done
+log "firmware partitions copied from slot $CUR and read back"
+E=/dev/disk/by-partlabel/efi_$TGT
+if ! blkid -s TYPE -o value $E | grep -q vfat; then mkfs.vfat -F 32 -S 4096 $E >/dev/null; log "formatted efi_$TGT"; fi
+M=$(mktemp -d /run/ab-efi.XXXXXX); mount $E $M; mkdir -p $M/EFI/BOOT; umount $M; rmdir $M
+rm -rf /run/ab-update; mkdir -p /run/ab-update
+exit 0

@@ -1,0 +1,41 @@
+#!/bin/sh
+# initramfs local-top: pick the root partition of the slot this boot came from.
+#
+# The same kernel image (UKI) is installed in both EFI slots, so its command
+# line always says root=PARTLABEL=system_a. The slot is the UFS boot LU the
+# board booted from (bBootLunEn: 1 = slot a, 2 = slot b); XBL and UEFI already
+# followed it, the root filesystem has to follow it too.
+
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case "$1" in
+    prereqs) prereqs; exit 0 ;;
+esac
+
+case "$ROOT" in
+    PARTLABEL=system_a|PARTLABEL=system_b|/dev/disk/by-partlabel/system_a|/dev/disk/by-partlabel/system_b) ;;
+    *) exit 0 ;;     # not an A/B root, leave it alone
+esac
+
+SLOT=""
+i=0
+while [ $i -lt 100 ]; do
+    for f in /sys/bus/platform/devices/*.ufs/attributes/boot_lun_enabled; do
+        [ -r "$f" ] || continue
+        case "$(cat "$f" 2>/dev/null)" in
+            0x00000001|0x01|1) SLOT=a ;;
+            0x00000002|0x02|2) SLOT=b ;;
+        esac
+    done
+    [ -n "$SLOT" ] && break
+    sleep 0.1
+    i=$((i + 1))
+done
+[ -n "$SLOT" ] || SLOT=a
+
+echo "tachyon-slot-root: slot $SLOT" > /dev/kmsg 2>/dev/null
+# One answer per boot: mount-vendor and the system after it use this file.
+echo "$SLOT" > /run/tachyon-slot 2>/dev/null
+# /conf/param.conf is sourced by init after each script of this stage.
+echo "ROOT=/dev/disk/by-partlabel/system_$SLOT" >> /conf/param.conf
+exit 0

@@ -1,0 +1,45 @@
+#!/bin/sh
+# Install a signed .swu into the slot that is not running.
+# Usage: tachyon-ab-install [--no-downgrade] <package.swu> [public cert]
+#   --no-downgrade   refuse a package that is older than the running release
+set -e
+NODOWN=""
+if [ "$1" = --no-downgrade ]; then NODOWN=1; shift; fi
+SWU=$1; CERT=${2:-/etc/tachyon-ab/swupdate-cert.pem}
+# One installation at a time: a second one would overwrite the slot the first
+# is filling. The lock is held until SWUpdate and its scripts have exited.
+exec 9>/run/tachyon-ab-install.lock
+flock -n 9 || { echo "tachyon-ab-install: another installation is running"; exit 1; }
+# SWUpdate unpacks its metadata under TMPDIR; keep that on /userdata, off the
+# root filesystem, and do not depend on what the caller has in TMPDIR.
+mountpoint -q /userdata || { echo "tachyon-ab-install: /userdata is not mounted"; exit 1; }
+export TMPDIR=/userdata/tachyon-ab/tmp; mkdir -p $TMPDIR
+boot=0; abctl --get_boot_slot >/dev/null || boot=$?
+case $boot in 0) TGT=b ;; 1) TGT=a ;; *) echo "cannot tell the running slot"; exit 1 ;; esac
+# A package is built for one distribution and one region (the modem firmware
+# differs by region). SWUpdate compares this with the package's
+# hardware-compatibility and rejects a package made for another system.
+V=/etc/particle/distro_versions.json
+field() { sed -n "/\"distro\"/,/}/ s/.*\"$1\": *\"\([^\"]*\)\".*/\1/p" $V 2>/dev/null | head -n 1; }
+DIST=$(field distribution); REGION=$(field region); CUR=$(field version)
+[ -n "$DIST" ] && [ -n "$REGION" ] || { echo "tachyon-ab-install: cannot tell the distribution and region of this system from $V"; exit 1; }
+HW=tachyon:$DIST-$REGION
+MIN=""
+if [ -n "$NODOWN" ]; then
+    [ -n "$CUR" ] || { echo "tachyon-ab-install: cannot tell the running release from $V"; exit 1; }
+    MIN="-N $CUR"
+fi
+echo "tachyon-ab-install: installing $SWU into slot $TGT (system $DIST-$REGION${NODOWN:+, nothing older than $CUR})"
+# Check the package before anything on disk is touched.
+if ! swupdate -c $MIN -H "$HW" -e stable,slot_$TGT -k "$CERT" -i "$SWU" >$TMPDIR/check.log 2>&1; then
+    if grep -q "not compatible with hardware" $TMPDIR/check.log; then
+        echo "tachyon-ab-install: the package is not for this system ($DIST-$REGION), nothing written"
+    elif [ -n "$NODOWN" ] && grep -q "No downgrading allowed" $TMPDIR/check.log; then
+        echo "tachyon-ab-install: the package is older than the running release ($CUR), nothing written"
+    else
+        echo "tachyon-ab-install: package check failed (signature or format), nothing written"
+    fi
+    exit 1
+fi
+/usr/local/sbin/tachyon-ab-prepare
+exec swupdate -v $MIN -H "$HW" -e stable,slot_$TGT -k "$CERT" -M -m -i "$SWU"

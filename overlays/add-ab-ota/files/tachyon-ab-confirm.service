@@ -1,0 +1,11 @@
+[Unit]
+Description=Confirm the running A/B slot after a health check
+# userdata.mount: the flag file that disables this for manual tests is on /userdata
+After=multi-user.target userdata.mount
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/tachyon-ab-confirm
+
+[Install]
+WantedBy=multi-user.target

@@ -1,17 +1,18 @@
-# Root filesystem. Resolve it by GPT partition label: the ext4 label is
-# inherited from the base image (desktop-rootfs on the desktop variant) and
-# is not the cloud-image default, so a LABEL=cloudimg-rootfs entry never
-# matched, systemd-remount-fs failed every boot and / stayed on the
-# initramfs defaults (rw,relatime) with none of these options applied.
-# PARTLABEL=system is what the kernel is booted with (root=PARTLABEL=system)
-# and is the same on every variant.
-PARTLABEL=system       /            ext4  defaults,noatime,errors=remount-ro,commit=30  0  1
+# Root filesystem: no entry here. With A/B system slots the same image runs
+# from system_a or system_b, so the root device and its mount options come
+# from the kernel command line (root=PARTLABEL=system_<slot> rootflags=...).
 
 # Qualcomm non-HLOS firmware (wlan / gpu / modem) lives on core_nhlos_a
 PARTLABEL=core_nhlos_a /vendor      vfat  ro,nosuid,nodev,noexec,nofail  0  0
 
-# Device-tree partition: on-demand automount so DT overlays can be edited live (sync flushes vs hard power-off)
-PARTLABEL=dtb_a        /boot/dtb_a  vfat  rw,nofail,x-systemd.automount,sync  0  0
+# Device-tree partition of the slot that booted (dtb_a or dtb_b; 61-tachyon-slot.rules
+# links it as /dev/tachyon/dtb): on-demand automount so DT overlays can be edited live
+# (sync flushes vs hard power-off). The mount point keeps its name on both slots.
+/dev/tachyon/dtb       /boot/dtb_a  vfat  rw,nofail,x-systemd.automount,sync  0  0
 
 # Modem persist (NV) data
 PARTLABEL=persist      /persist     ext4  rw,nosuid,nodev,noexec,noatime,nofail  0  0
+
+# User data: shared by both system slots, survives OS updates. Formatted on
+# first boot (x-systemd.makefs only acts on an empty partition).
+PARTLABEL=userdata     /userdata    ext4  rw,noatime,nofail,x-systemd.makefs  0  2
