@@ -1,0 +1,5 @@
+# /dev/tachyon/dtb: the device tree partition of the slot that booted.
+# The initramfs writes the slot (a or b) to /run/tachyon-slot once per boot;
+# without that file this is slot a. Runs after 60-persistent-storage.rules,
+# which sets ID_PART_ENTRY_NAME.
+SUBSYSTEM=="block", ENV{ID_PART_ENTRY_NAME}=="dtb_a|dtb_b", PROGRAM=="/bin/sh -c 'test dtb_$$(cat /run/tachyon-slot 2>/dev/null || echo a) = $env{ID_PART_ENTRY_NAME}'", SYMLINK+="tachyon/dtb"

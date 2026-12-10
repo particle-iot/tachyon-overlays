@@ -9,6 +9,8 @@
     // Picks the root partition of the slot that booted (system_a / system_b). Does nothing
     // unless the kernel command line asks for one of those two.
     { "type": "copy-into-chroot", "source": "files/tachyon-slot-root", "destination": "/etc/initramfs-tools/scripts/local-top/tachyon-slot-root", "permissions": "755" },
+    // /dev/tachyon/dtb, the device tree partition of the slot that booted; the fstab mounts it.
+    { "type": "copy-into-chroot", "source": "files/61-tachyon-slot.rules", "destination": "/etc/udev/rules.d/61-tachyon-slot.rules", "permissions": "644" },
     { "type": "chroot-script", "script": "install-fstab.sh" }
   ]
 }
