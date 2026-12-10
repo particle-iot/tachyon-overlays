@@ -23,6 +23,8 @@
     { "type": "copy-into-chroot", "source": "files/tachyon-ab-confirm", "destination": "/usr/local/sbin/tachyon-ab-confirm", "permissions": "755" },
     { "type": "copy-into-chroot", "source": "files/tachyon-ab-confirm.service", "destination": "/etc/systemd/system/tachyon-ab-confirm.service", "permissions": "644" },
     { "type": "chroot-cmd", "cmd": "mkdir -p /etc/systemd/system/multi-user.target.wants /etc/tachyon-ab" },
+    // TEST RELEASE ONLY: the certificate of the 2026-12 test key. Not for a production image.
+    { "type": "copy-into-chroot", "source": "files/swupdate-cert.pem", "destination": "/etc/tachyon-ab/swupdate-cert.pem", "permissions": "644" },
     { "type": "chroot-cmd", "cmd": "ln -sfn /etc/systemd/system/tachyon-ab-confirm.service /etc/systemd/system/multi-user.target.wants/tachyon-ab-confirm.service" }
   ]
 }
