@@ -24,7 +24,6 @@ init_gpio() {
     #call /usr/bin/gpio.sh init
     /usr/bin/gpio.sh init display_cam
     /usr/bin/gpio.sh init MCU
-    /usr/bin/gpio.sh init 40pin
     /usr/bin/gpio.sh init power
 }
 
