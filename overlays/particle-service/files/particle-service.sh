@@ -19,14 +19,6 @@ set_linux_running_led_brightness() {
     fi
 }
 
-init_gpio() {
-    log_message "Initializing gpio"
-    #call /usr/bin/gpio.sh init
-    /usr/bin/gpio.sh init display_cam
-    /usr/bin/gpio.sh init MCU
-    /usr/bin/gpio.sh init power
-}
-
 set_activity_light() {
     log_message "Setting activity light"
     echo activity > /sys/class/leds/activity_led/trigger
@@ -112,7 +104,6 @@ case "$1" in
     log_message "** System is starting up"
     log_message "**********"
     update_hostname
-    init_gpio
     set_activity_light
     init_touchscreen
     init_bluetooth
