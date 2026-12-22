@@ -160,6 +160,12 @@
         "type": "overlay",
         "name": "add-fstab-mounts"
       },
+      // A/B update tools. They rely on the slot-aware initramfs scripts that
+      // add-fstab-mounts installs, and on the A/B partition layout and boot firmware.
+      {
+        "type": "overlay",
+        "name": "add-ab-ota"
+      },
       // Firmware/audio overlays for the current (new-BP) layout.
       {
         "type": "overlay",
@@ -200,10 +206,6 @@
       },
       {
         "type": "overlay",
-        "name": "add-grub-configuration"
-      },
-      {
-        "type": "overlay",
         "name": "growfs"
       },
       {
@@ -229,6 +231,10 @@
       {
         "type": "overlay",
         "name": "add-msm-blacklist"
+      },
+      {
+        "type": "overlay",
+        "name": "add-uki-boot"
       },
       {
         "type": "overlay",
